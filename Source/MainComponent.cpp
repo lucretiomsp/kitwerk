@@ -493,14 +493,6 @@ void MainComponent::slicerEdited (const juce::String& what)
     if (now == steps[currentStep].slicer)
         return;
 
-    // A double-click on empty waveform cuts, then takes the cut away: nothing happened
-    if (currentStep > 0 && what == "DELETE CUT" && steps[currentStep].what == "CUT" && now == steps[currentStep - 1].slicer)
-    {
-        steps.resize (currentStep--);
-        updateButtons();
-        return;
-    }
-
     addStep (what, -1, {});
 }
 

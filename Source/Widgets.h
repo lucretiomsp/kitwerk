@@ -92,6 +92,7 @@ public:
     }
 
     void setLabelWidth (int w)          { labelWidth = w; resized(); }
+    void setMaximum (int m)             { maxV = m; setValue (value, juce::dontSendNotification); }
 
     //==============================================================================
     void paint (juce::Graphics& g) override

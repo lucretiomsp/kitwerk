@@ -78,6 +78,8 @@ public:
 
     /** Source sample being played, or -1. */
     int getPosition (int voice) const           { return positions[static_cast<size_t> (voice)].load(); }
+    /** Goes up with every play(): tells whether the voice still plays what you started. */
+    int getPlayCount (int voice) const          { return playCounts[static_cast<size_t> (voice)]; }
 
 private:
     struct Voice
@@ -94,6 +96,7 @@ private:
     juce::SpinLock lock;
     std::array<Voice, numVoices> voices;
     std::array<std::atomic<int>, numVoices> positions { -1, -1, -1, -1, -1, -1, -1, -1, -1 };
+    std::array<int, numVoices> playCounts {};       // message thread only
     std::atomic<double> deviceRate { cardRate };
 
     void audioDeviceIOCallbackWithContext (const float* const*, int, float* const*, int, int,

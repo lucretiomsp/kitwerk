@@ -150,27 +150,68 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
         view.mouseDown (mouse (at, y, at, clicks, right, false));
         view.mouseUp (mouse (at, y, at, clicks, right, false));
     };
+    const auto doubleClick = [&] (int at)
+    {
+        click (at);
+        click (at, 2);
+        view.mouseDoubleClick (mouse (at, y, at, 2, false, false));
+    };
     view.setCuts ({});
     click (x);
-    check (view.getCuts().size() == 1 && std::abs (view.getCuts()[0] - 16000) < 200, "a click cuts there");
+    check (view.getCuts().empty() && view.getSelectedSlice() == 0, "a click only selects");
+    doubleClick (x);
+    check (view.getCuts().size() == 1 && std::abs (view.getCuts()[0] - 16000) < 200 && view.getSelectedSlice() == 1, "a double-click cuts there");
+    view.mouseDoubleClick (mouse (x, y, x, 3, false, false));
+    check (view.getCuts().size() == 1, "a third click leaves the cut");
     view.mouseDown (mouse (x, y, x, 1, false, false));
     view.mouseDrag (mouse (x * 2, y, x, 1, false, true));
     view.mouseUp (mouse (x * 2, y, x, 1, false, true));
     check (view.getCuts().size() == 1 && std::abs (view.getCuts()[0] - 32000) < 200, "dragging a cut moves it");
-    click (x);
+    doubleClick (x);
     click (x * 2, 1, true);
     check (view.getCuts().size() == 1 && view.getCuts()[0] < 17000, "a right-click deletes it");
-    click (x);
-    click (x, 2);
-    view.mouseDoubleClick (mouse (x, y, x, 2, false, false));
-    check (view.getCuts().empty(), "so does a double-click");
-    click (4);
-    click (x);
-    click (x + 6);
+    doubleClick (x);
+    check (view.getCuts().empty(), "so does a double-click on it");
+    doubleClick (4);
+    doubleClick (x);
+    doubleClick (x + 6);
     const auto close = view.getCuts();
     view.mouseDown (mouse (x * 2, 5, x * 2, 1, false, false));
     view.mouseUp (mouse (x * 2, 5, x * 2, 1, false, false));
-    check (view.getCuts() == close, "the number strip only plays");
+    check (close.size() == 3 && view.getCuts() == close && view.getSelectedSlice() == 3 && ! view.isPlaying(), "the number strip plays while held");
+
+    // PLAY and SLICE
+    int found = 0;
+
+    for (auto* c : main.getSlicer().getChildren())
+    {
+        if (auto* button = dynamic_cast<juce::TextButton*> (c); button != nullptr && button->getButtonText() == "PLAY")
+        {
+            ++found;
+            button->onClick();
+            check (view.isPlaying() && button->getButtonText() == "STOP", "PLAY plays the selected slice");
+            button->onClick();
+            check (! view.isPlaying() && button->getButtonText() == "PLAY", "STOP stops it");
+        }
+
+        if (auto* box = dynamic_cast<ValueBox*> (c); box != nullptr && box->formatter (0) == "ALL")
+        {
+            ++found;
+            view.setCuts (close);
+            view.selectSlice (3);
+            check (box->getValue() == 4, "SLICE shows the selected one");
+            box->setValue (2);
+            check (view.getSelectedSlice() == 1 && view.isPlaying(), "choosing a slice plays it");
+            box->setValue (99);
+            check (box->getValue() == 4, "no further than the last");
+            box->setValue (0);
+            check (view.getSelectedSlice() == SliceView::wholeSample && view.isPlaying(), "ALL plays the whole sample");
+            view.setCuts ({ 24000 });
+            check (! view.isPlaying(), "other cuts stop it");
+        }
+    }
+
+    check (found == 2, "there are PLAY and SLICE");
 
     // Dropping files: on the waveform they're added, on the bars they replace it
     auto& slicer = main.getSlicer();
@@ -382,14 +423,14 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
         const auto key = [&w] (int modifiers) { w.keyPressed (juce::KeyPress ('z', modifiers, 0)); };
         const int cmd = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier;
         const int middle = v.getBounds().getCentreY();
-        const auto press = [&] (int at, int to)
+        const auto press = [&] (int at, int to, int clicks = 1)
         {
             const auto now = juce::Time::getCurrentTime();
             const auto event = [&] (int px, bool dragged)
             {
                 return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), juce::Point<int> (px, v.getHeight() / 2).toFloat(),
                                          juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &v, &v, now,
-                                         juce::Point<int> (at, v.getHeight() / 2).toFloat(), now, 1, dragged);
+                                         juce::Point<int> (at, v.getHeight() / 2).toFloat(), now, clicks, dragged);
             };
             v.mouseDown (event (at, false));
 
@@ -397,13 +438,15 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
                 v.mouseDrag (event (px, true));
 
             v.mouseUp (event (to, to != at));
-            return event (to, false);
+
+            if (clicks == 2)
+                v.mouseDoubleClick (event (to, false));
         };
 
         w.undo();
         check (! w.isDirty() && v.getSample() == nullptr, "undo: nothing to undo at first");
         s.open (source);
-        press (200, 200);
+        press (200, 200, 2);
         const auto one = v.getCuts();
         press (200, 300);
         const auto moved = v.getCuts();
@@ -427,10 +470,9 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
         s.filesDropped ({ source.getFullPathName() }, 10, 5);
         w.undo();
         check (v.getSample() == joined, "undo a replace");
-        const auto event = press (400, 400);
-        v.mouseDoubleClick (event);
+        press (400, 400);
         w.undo();
-        check (v.getLength() == 48000, "a double-click that changed nothing is no step");
+        check (v.getLength() == 48000, "selecting a slice is no step");
         w.redo();
         s.autoSlice();
         w.undo();
@@ -518,6 +560,7 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
     juce::PNGImageFormat().writeImageToStream (image, png);
 
     cutInto (12);
+    main.getSlicer().getView().selectSlice (2);
     juce::FileOutputStream multiPng (folder.getChildFile ("window-multi.png"));
     juce::PNGImageFormat().writeImageToStream (main.createComponentSnapshot (main.getLocalBounds()), multiPng);
 

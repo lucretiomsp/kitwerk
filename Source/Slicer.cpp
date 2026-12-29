@@ -24,12 +24,11 @@ SliceView::SliceView (Session& s) : session (s)
 
 void SliceView::setSample (SamplePtr s)
 {
-    if (playingSlice >= 0)
-        session.player.stop (Player::previewVoice);
-
+    stopPlaying();
     sample = std::move (s);
     cuts.clear();
-    hoverCut = dragCut = playingSlice = playhead = -1;
+    hoverCut = dragCut = -1;
+    selectedSlice = wholeSample;
     zoomAll();
 }
 
@@ -51,7 +50,7 @@ int SliceView::getMinGap() const
 void SliceView::setCuts (std::vector<int> wanted)
 {
     std::sort (wanted.begin(), wanted.end());
-    cuts.clear();
+    const auto old = std::exchange (cuts, {});
     int last = 0;
 
     for (auto c : wanted)
@@ -64,14 +63,88 @@ void SliceView::setCuts (std::vector<int> wanted)
     }
 
     hoverCut = dragCut = -1;
+
+    if (cuts != old)
+    {
+        stopPlaying();
+        selectedSlice = wholeSample;
+    }
+
+    changed();
+}
+
+/** Selects the slice that starts there. */
+void SliceView::addCut (int x)
+{
+    const int pos = snapToZero (xToSample (x));
+    const int slice = static_cast<int> (std::upper_bound (cuts.begin(), cuts.end(), pos) - cuts.begin());
+
+    // Too close to a cut or an end: leave the cuts alone
+    if (pos - getSliceStart (slice) < getMinGap() || getSliceEnd (slice) - pos < getMinGap() || static_cast<int> (cuts.size()) >= maxCuts)
+        return;
+
+    stopPlaying();
+    cuts.insert (cuts.begin() + slice, pos);
+    selectedSlice = slice + 1;
     changed();
 }
 
 void SliceView::removeCut (int index)
 {
+    stopPlaying();
     cuts.erase (cuts.begin() + index);
     hoverCut = dragCut = -1;
+
+    if (selectedSlice > index)
+        --selectedSlice;
+
     changed();
+}
+
+//==============================================================================
+int SliceView::getSliceAt (int x) const
+{
+    return static_cast<int> (std::upper_bound (cuts.begin(), cuts.end(), xToSample (x)) - cuts.begin());
+}
+
+void SliceView::selectSlice (int slice)
+{
+    selectedSlice = juce::jlimit (wholeSample, static_cast<int> (cuts.size()), slice);
+    repaint();
+
+    if (onChange)
+        onChange();
+}
+
+void SliceView::playSelected()
+{
+    if (sample == nullptr)
+        return;
+
+    session.player.play (Player::previewVoice, sample, {}, getSliceStart (selectedSlice), getSliceEnd (selectedSlice));
+    playCount = session.player.getPlayCount (Player::previewVoice);
+    playingSlice = selectedSlice;
+    playing = true;
+    repaint();
+
+    if (onChange)
+        onChange();
+}
+
+void SliceView::stopPlaying()
+{
+    if (! playing)
+        return;
+
+    if (ownsVoice())        // else the browser has taken it over
+        session.player.stop (Player::previewVoice);
+
+    playing = playingWhileHeld = false;
+    playhead = -1;
+    repaint();
+
+    if (onChange)
+        onChange();
 }
 
 //==============================================================================
@@ -186,11 +259,9 @@ void SliceView::mouseDown (const juce::MouseEvent& e)
 
     if (e.y < getWaveArea().getY())     // the number strip: listen
     {
-        const int pos = xToSample (e.x);
-        playingSlice = static_cast<int> (std::upper_bound (cuts.begin(), cuts.end(), pos) - cuts.begin());
-        const auto n = static_cast<size_t> (playingSlice);
-        session.player.play (Player::previewVoice, sample, {}, n == 0 ? 0 : cuts[n - 1], n < cuts.size() ? cuts[n] : getLength());
-        repaint();
+        selectSlice (getSliceAt (e.x));
+        playSelected();
+        playingWhileHeld = true;
     }
     else if (e.mods.isPopupMenu())
     {
@@ -201,23 +272,9 @@ void SliceView::mouseDown (const juce::MouseEvent& e)
     {
         dragCut = cut;
     }
-    else if (e.getNumberOfClicks() == 1)
+    else
     {
-        const int pos = snapToZero (xToSample (e.x));
-        auto wanted = cuts;
-        wanted.push_back (pos);
-        std::sort (wanted.begin(), wanted.end());
-
-        // Too close to a cut or an end: leave the cuts alone
-        const auto it = std::find (wanted.begin(), wanted.end(), pos);
-        const int before = it == wanted.begin() ? 0 : *(it - 1);
-        const int after = it + 1 == wanted.end() ? getLength() : *(it + 1);
-
-        if (pos - before < getMinGap() || after - pos < getMinGap())
-            return;
-
-        setCuts (std::move (wanted));
-        dragCut = findCutNear (sampleToX (pos), 1);     // keep dragging to place it
+        selectSlice (getSliceAt (e.x));
     }
 }
 
@@ -226,6 +283,7 @@ void SliceView::mouseDrag (const juce::MouseEvent& e)
     if (dragCut < 0 || ! e.mouseWasDraggedSinceMouseDown())
         return;
 
+    stopPlaying();
     const auto n = static_cast<size_t> (dragCut);
     const int lo = (n == 0 ? 0 : cuts[n - 1]) + getMinGap();
     const int hi = (n + 1 < cuts.size() ? cuts[n + 1] : getLength()) - getMinGap();
@@ -235,27 +293,31 @@ void SliceView::mouseDrag (const juce::MouseEvent& e)
 
 void SliceView::mouseUp (const juce::MouseEvent&)
 {
-    if (playingSlice >= 0)
-        session.player.stop (Player::previewVoice);
+    if (playingWhileHeld)
+        stopPlaying();
 
-    dragCut = playingSlice = -1;
+    dragCut = -1;
     repaint();
 
     if (cuts != cutsAtMouseDown && onEdit)
-        onEdit (cuts.size() > cutsAtMouseDown.size() ? "CUT" : cuts.size() < cutsAtMouseDown.size() ? "DELETE CUT" : "MOVE CUT");
+        onEdit (cuts.size() < cutsAtMouseDown.size() ? "DELETE CUT" : "MOVE CUT");
 }
 
 void SliceView::mouseDoubleClick (const juce::MouseEvent& e)
 {
-    // The first click of a double-click on empty waveform has just added a cut: this takes it away again
-    if (e.y >= getWaveArea().getY())
-        if (const int cut = findCutNear (e.x, 4); cut >= 0)
-        {
-            removeCut (cut);
+    // Also called for a third click, which must not take the new cut away again
+    if (sample == nullptr || e.y < getWaveArea().getY() || e.mods.isPopupMenu() || e.getNumberOfClicks() != 2)
+        return;
 
-            if (onEdit)
-                onEdit ("DELETE CUT");
-        }
+    const auto before = cuts.size();
+
+    if (const int cut = findCutNear (e.x, 4); cut >= 0)
+        removeCut (cut);
+    else
+        addCut (e.x);
+
+    if (cuts.size() != before && onEdit)
+        onEdit (cuts.size() > before ? "CUT" : "DELETE CUT");
 }
 
 void SliceView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
@@ -270,7 +332,16 @@ void SliceView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWhee
 
 void SliceView::timerCallback()
 {
-    const int p = playingSlice >= 0 ? session.player.getPosition (Player::previewVoice) : -1;
+    if (! playing)
+        return;
+
+    const int p = ownsVoice() ? session.player.getPosition (Player::previewVoice) : -1;
+
+    if (p < 0)
+    {
+        stopPlaying();
+        return;
+    }
 
     if (p != playhead)
     {
@@ -337,25 +408,26 @@ void SliceView::paint (juce::Graphics& g)
     {
         const int x0 = sampleToX (i == 0 ? 0 : cuts[i - 1]);
         const int x1 = i < cuts.size() ? sampleToX (cuts[i]) : sampleToX (getLength());
-        const bool playing = static_cast<int> (i) == playingSlice;
+        const bool lit = playing && (playingSlice == wholeSample || static_cast<int> (i) == playingSlice);
+        const bool selected = static_cast<int> (i) == selectedSlice;
 
         if (x1 < r.getX() || x0 > r.getRight())
             continue;
 
-        if (playing || i % 2 == 1)
+        if (lit || selected || i % 2 == 1)
         {
-            g.setColour (playing ? Palette::accent.withAlpha (0.18f) : juce::Colour (0x14ffffff));
+            g.setColour (lit ? Palette::accent.withAlpha (0.18f) : selected ? Palette::centreBar.withAlpha (0.7f) : juce::Colour (0x14ffffff));
             g.fillRect (x0, r.getY(), x1 - x0, r.getHeight());
         }
 
         const juce::Rectangle<int> tab (x0, r.getY() - stripHeight, x1 - x0, stripHeight - 1);
-        g.setColour (playing ? Palette::centreBar : Palette::panel);
+        g.setColour (lit || selected ? Palette::centreBar : Palette::panel);
         g.fillRect (tab);
 
         if (tab.getWidth() > 4)
-            drawAmigaBevel (g, tab, playing, 1);
+            drawAmigaBevel (g, tab, lit, 1);
 
-        g.setColour (Palette::panelTextHi);
+        g.setColour (selected ? Palette::accent : Palette::panelTextHi);
         g.drawText (juce::String (static_cast<int> (i) + 1), tab.withLeft (juce::jmax (tab.getX(), r.getX())).reduced (5, 0),
                     juce::Justification::centredLeft, false);
     }
@@ -398,7 +470,7 @@ void SliceView::paint (juce::Graphics& g)
 //==============================================================================
 Slicer::Slicer (Session& s) : session (s), view (s)
 {
-    for (auto* b : { &autoButton, &clearButton, &divideButton, &padsButton, &zoomOut, &zoomIn, &zoomFull })
+    for (auto* b : { &autoButton, &clearButton, &divideButton, &padsButton, &zoomOut, &zoomIn, &zoomFull, &playButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -407,6 +479,7 @@ Slicer::Slicer (Session& s) : session (s), view (s)
 
     addAndMakeVisible (info);
     addAndMakeVisible (countBox);
+    addAndMakeVisible (sliceBox);
     addAndMakeVisible (view);
     addAndMakeVisible (scrollBar);
     scrollBar.setAutoHide (false);
@@ -419,6 +492,9 @@ Slicer::Slicer (Session& s) : session (s), view (s)
     zoomOut.onClick      = [this] { view.zoom (2.0); };
     zoomIn.onClick       = [this] { view.zoom (0.5); };
     zoomFull.onClick     = [this] { view.zoomAll(); };
+    playButton.onClick   = [this] { view.isPlaying() ? view.stopPlaying() : view.playSelected(); };
+    sliceBox.formatter   = [] (int v) { return v == 0 ? juce::String ("ALL") : juce::String (v); };
+    sliceBox.onValueChange = [this] (int v) { view.selectSlice (v - 1); view.playSelected(); };
     view.onChange        = [this] { update(); };
     view.onEdit          = [this] (const juce::String& what) { edited (what); };
     update();
@@ -563,7 +639,7 @@ void Slicer::divide (bool toPads)
 
     if (view.getCuts().empty())
     {
-        session.say ("CLICK ON THE WAVEFORM TO CUT IT FIRST", true);
+        session.say ("DOUBLE-CLICK ON WAVE TO CREATE SLICE FIRST", true);
         return;
     }
 
@@ -590,16 +666,26 @@ void Slicer::update()
                              + juce::String (n + 1) + (n == 0 ? " SLICE" : " SLICES")
                          : juce::String());
 
-    for (auto* b : { &autoButton, &clearButton, &divideButton, &padsButton, &zoomOut, &zoomIn, &zoomFull })
+    for (auto* b : { &autoButton, &clearButton, &divideButton, &padsButton, &zoomOut, &zoomIn, &zoomFull, &playButton })
         b->setEnabled (loaded);
 
+    playButton.setButtonText (view.isPlaying() ? "STOP" : "PLAY");
+    sliceBox.setEnabled (loaded);
+    sliceBox.setMaximum (loaded ? n + 1 : 0);
+    sliceBox.setValue (view.getSelectedSlice() + 1, juce::dontSendNotification);
     padsButton.setButtonText (needsInstrument() ? "DIVIDE > MULTI" : "DIVIDE > PADS");
 
     scrollBar.setRangeLimits (0.0, juce::jmax (1, view.getLength()), juce::dontSendNotification);
     scrollBar.setCurrentRange (view.getViewStart(), view.getViewLength(), juce::dontSendNotification);
 }
 
-void Slicer::paint (juce::Graphics& g)      { g.fillAll (Palette::panel); }
+void Slicer::paint (juce::Graphics& g)
+{
+    g.fillAll (Palette::panel);
+    g.setColour (Palette::accent);
+    g.setFont (uiFont (14.0f));
+    g.drawText ("DOUBLE-CLICK ON WAVE TO CREATE SLICE", hintArea, juce::Justification::centredLeft);
+}
 
 void Slicer::resized()
 {
@@ -613,6 +699,11 @@ void Slicer::resized()
     clearButton.setBounds (bar.removeFromLeft (70));
     padsButton.setBounds (bar.removeFromRight (140));
     divideButton.setBounds (bar.removeFromRight (90));
+
+    auto listen = r.removeFromBottom (28).withTrimmedTop (2);
+    playButton.setBounds (listen.removeFromLeft (64));
+    sliceBox.setBounds (listen.removeFromLeft (170));
+    hintArea = listen.withTrimmedLeft (10);
 
     auto scroll = r.removeFromBottom (20).withTrimmedTop (2);
     zoomOut.setBounds (scroll.removeFromLeft (28));

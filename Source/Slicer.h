@@ -21,8 +21,8 @@ juce::Array<juce::File> getDraggedFiles (const juce::var& description);
 
 //==============================================================================
 /** The waveform and its cuts.
-    Click: add a cut.  Drag a cut: move it.  Right- or double-click a cut: delete it.
-    Hold the mouse on a slice's number (the strip on top): play that slice.
+    Double-click: add a cut.  Drag a cut: move it.  Right- or double-click a cut: delete it.
+    Click: select a slice.  Hold the mouse on a slice's number (the strip on top): play it too.
     Wheel: zoom around the pointer, sideways: scroll.
 */
 class SliceView  : public juce::Component,
@@ -45,10 +45,17 @@ public:
     void zoom (double factor, int anchorX = -1);
     void zoomAll();
 
+    static constexpr int wholeSample = -1;
+    int getSelectedSlice() const                    { return selectedSlice; }
+    void selectSlice (int);                         // or wholeSample
+    bool isPlaying() const                          { return playing; }
+    void playSelected();
+    void stopPlaying();
+
     /** Shown over the waveform while files are dragged; empty = no drag. */
     void setDropText (const juce::String&);
 
-    std::function<void()> onChange;                 // cuts or visible range
+    std::function<void()> onChange;                 // cuts, visible range, selection, playing or not
     std::function<void (const juce::String&)> onEdit;   // cuts, by mouse: once per click or drag
 
     void paint (juce::Graphics&) override;
@@ -67,7 +74,8 @@ private:
     std::vector<int> cuts, cutsAtMouseDown;
     std::vector<std::pair<float, float>> peaks;
     bool peaksDirty = true;
-    int hoverCut = -1, dragCut = -1, playingSlice = -1, playhead = -1;
+    int hoverCut = -1, dragCut = -1, selectedSlice = wholeSample, playingSlice = wholeSample, playhead = -1, playCount = 0;
+    bool playing = false, playingWhileHeld = false;
     double viewStart = 0.0, viewLength = 1.0;
     juce::String dropText;
 
@@ -78,6 +86,11 @@ private:
     int findCutNear (int x, int tolerance) const;
     int getMinGap() const;                          // in source samples
     int snapToZero (int) const;
+    int getSliceStart (int slice) const             { return slice <= 0 ? 0 : cuts[static_cast<size_t> (slice - 1)]; }
+    int getSliceEnd (int slice) const               { return slice < 0 || slice >= static_cast<int> (cuts.size()) ? getLength() : cuts[static_cast<size_t> (slice)]; }
+    int getSliceAt (int x) const;
+    bool ownsVoice() const                          { return session.player.getPlayCount (Player::previewVoice) == playCount; }
+    void addCut (int x);
     void removeCut (int index);
     void rebuildPeaks();
     void changed();
@@ -148,8 +161,10 @@ private:
     SliceView view;
     InfoBox info { "SLICER" };
     juce::TextButton autoButton { "AUTO" }, clearButton { "CLEAR" }, divideButton { "DIVIDE" }, padsButton { "DIVIDE > PADS" };
-    juce::TextButton zoomOut { "-" }, zoomIn { "+" }, zoomFull { "ALL" };
+    juce::TextButton zoomOut { "-" }, zoomIn { "+" }, zoomFull { "ALL" }, playButton { "PLAY" };
     ValueBox countBox { "SLICES", 2, SliceView::maxCuts + 1, 8, 1, 4 };
+    ValueBox sliceBox { "SLICE", 0, 1, 0, 1, 4 };      // 0 = the whole sample
+    juce::Rectangle<int> hintArea;
     juce::ScrollBar scrollBar { false };
 
     bool needsInstrument() const                    { return static_cast<int> (view.getCuts().size()) + 1 > Kit::numPads; }

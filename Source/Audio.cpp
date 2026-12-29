@@ -232,9 +232,12 @@ void Player::play (int voice, SamplePtr sample, const PadSettings& settings, int
     v.gains = settings.getGains();
     v.sample = std::move (sample);
     v.active = true;
+    ++playCounts[static_cast<size_t> (voice)];
+    const int position = devices.getCurrentAudioDevice() != nullptr ? static_cast<int> (v.position) : -1;
 
     {
         const juce::SpinLock::ScopedLockType sl (lock);
+        positions[static_cast<size_t> (voice)] = position;      // playing from now on, not from the next audio block
         std::swap (voices[static_cast<size_t> (voice)], v);
     }
     // the old sample is released here, never on the audio thread
