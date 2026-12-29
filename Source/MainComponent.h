@@ -131,6 +131,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
+    bool keyStateChanged (bool isKeyDown) override;
 
 private:
     juce::PropertiesFile* settings;
@@ -149,6 +150,7 @@ private:
     ValueBox volumeBox { "VOL", -48, 12, 0, 1, 6 }, panBox { "PAN", -64, 63, 0, 1, 8 }, tuneBox { "TUNE", -24, 24, 0, 1, 12 };
     juce::ComboBox roundRobinBox;
     Slicer slicer { session };
+    bool spaceIsDown = false;
     InfoBox status { "STATUS" };
 
     std::shared_ptr<juce::FileChooser> chooser;

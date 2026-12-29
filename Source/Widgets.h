@@ -183,6 +183,8 @@ public:
     InfoBox (juce::String labelText) : label (std::move (labelText)) {}
 
     void setText (const juce::String& t)    { if (t != text) { text = t; repaint(); } }
+    /** Always there, on the right. */
+    void setHint (const juce::String& h)    { hint = h; repaint(); }
     void setTextColour (juce::Colour c)     { colour = c; repaint(); }
     void setLabelWidth (int w)              { labelWidth = w; repaint(); }
 
@@ -199,13 +201,24 @@ public:
         g.setColour (Palette::valueBg);
         g.fillRect (vb);
         drawAmigaBevel (g, vb, true, 1);
+        auto area = vb.reduced (6, 0);
+
+        if (hint.isNotEmpty())
+        {
+            const auto font = uiFont (14.0f);
+            g.setColour (Palette::accent);
+            g.setFont (font);
+            g.drawText (hint, area.removeFromRight (juce::GlyphArrangement::getStringWidthInt (font, hint) + 2), juce::Justification::centredRight, false);
+            area.removeFromRight (10);
+        }
+
         g.setColour (colour);
         g.setFont (uiFont (15.0f));
-        g.drawText (text, vb.reduced (6, 0), juce::Justification::centredLeft, true);
+        g.drawText (text, area, juce::Justification::centredLeft, true);
     }
 
 private:
-    juce::String label, text;
+    juce::String label, text, hint;
     juce::Colour colour = Palette::valueText;
     int labelWidth = 80;
 };

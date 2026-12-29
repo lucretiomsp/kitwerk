@@ -16,12 +16,12 @@ namespace kw
     3. Refine each onset to the first sample where the attack starts, back off ~1 ms
        and snap to a zero crossing so slices start cleanly.
 
+    Only looks at the first length samples.
     Returns slice starts in samples, sorted, starting with 0.
 */
-inline std::vector<int> findTransientSlices (const juce::AudioBuffer<float>& buffer, double sampleRate, int numSlices)
+inline std::vector<int> findTransientSlices (const juce::AudioBuffer<float>& buffer, int length, double sampleRate, int numSlices)
 {
     std::vector<int> result { 0 };
-    const int length = buffer.getNumSamples();
 
     if (length < 2048 || numSlices < 2)
         return result;

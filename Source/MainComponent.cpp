@@ -342,6 +342,7 @@ MainComponent::MainComponent (juce::PropertiesFile* s) : settings (s)
     browser.onOpenKit    = [this] (const juce::File& f) { ifDiscardable ([this, f] { openKit (f); }); };
     browser.onSlice      = [this] (const juce::File& f) { slicer.open (f); };
 
+    padInfo.setHint ("KEYS 1-8 = PLAY PADS");
     slotList.setRowHeight (18);
     slotList.setOutlineThickness (0);
 
@@ -848,12 +849,28 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         return true;
     }
 
+    if (key == juce::KeyPress (juce::KeyPress::spaceKey))
+    {
+        if (! std::exchange (spaceIsDown, true))        // holding it repeats the key
+            slicer.playOrStop();
+
+        return true;
+    }
+
     if (const int pad = static_cast<int> (key.getTextCharacter()) - '1'; juce::isPositiveAndBelow (pad, Kit::numPads))
     {
         selectPad (pad);
         playPad (pad);
         return true;
     }
+
+    return false;
+}
+
+bool MainComponent::keyStateChanged (bool)
+{
+    if (! juce::KeyPress::isKeyCurrentlyDown (juce::KeyPress::spaceKey))
+        spaceIsDown = false;
 
     return false;
 }

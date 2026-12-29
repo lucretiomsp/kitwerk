@@ -117,11 +117,11 @@ namespace
     }
 
     /** The slices as WAVs, or an error. */
-    juce::String renderSlices (const Sample& sample, const std::vector<int>& cuts, std::vector<juce::MemoryBlock>& parts)
+    juce::String renderSlices (const Sample& sample, const std::vector<int>& cuts, int end, std::vector<juce::MemoryBlock>& parts)
     {
         std::vector<int> edges { 0 };
         edges.insert (edges.end(), cuts.begin(), cuts.end());
-        edges.push_back (sample.buffer.getNumSamples());
+        edges.push_back (end);
 
         for (size_t i = 0; i + 1 < edges.size(); ++i)
         {
@@ -616,7 +616,7 @@ juce::File storeData (const juce::File& folder, const juce::String& stem, const 
     return {};
 }
 
-DivideResult divideSample (const Sample& sample, const juce::String& name, const std::vector<int>& cuts, const Card& card)
+DivideResult divideSample (const Sample& sample, const juce::String& name, const std::vector<int>& cuts, int end, const Card& card)
 {
     DivideResult result;
     const auto folder = card.getSampleFolder();
@@ -628,7 +628,7 @@ DivideResult divideSample (const Sample& sample, const juce::String& name, const
     }
 
     std::vector<juce::MemoryBlock> parts;
-    result.error = renderSlices (sample, cuts, parts);
+    result.error = renderSlices (sample, cuts, end, parts);
 
     if (result.error.isNotEmpty())
         return result;
@@ -666,7 +666,7 @@ DivideResult divideSample (const Sample& sample, const juce::String& name, const
     return result;
 }
 
-DivideResult makeInstrument (const Sample& sample, const juce::String& name, const std::vector<int>& cuts, const Card& card)
+DivideResult makeInstrument (const Sample& sample, const juce::String& name, const std::vector<int>& cuts, int end, const Card& card)
 {
     DivideResult result;
     const auto parent = card.getInstrumentFolder();
@@ -684,7 +684,7 @@ DivideResult makeInstrument (const Sample& sample, const juce::String& name, con
     }
 
     std::vector<juce::MemoryBlock> parts;
-    result.error = renderSlices (sample, cuts, parts);
+    result.error = renderSlices (sample, cuts, end, parts);
 
     if (result.error.isNotEmpty())
         return result;

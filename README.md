@@ -33,9 +33,10 @@ To publish them as a GitHub release, tag the version that is in `CMakeLists.txt`
 - **Pads**: click or keys 1-8. More than one sample on a pad = round robin,
   in the order chosen below the list: FORWARD, PING-PONG, REVERSE, RANDOM or RANDOM NO REPEAT.
 - **Slicer**: double-click = cut, drag a cut = move, right-click or double-click a cut = delete.
-  Click a slice = select it, PLAY = hear it. The SLICE arrows select and play one after the other; ALL = the whole sample.
+  Drag END = where the last slice stops, the rest is not used. Right-click or double-click END = back to the end of the sample.
+  Click a slice = select it, PLAY or the space bar = hear it (or the whole sample), again = stop. The SLICE arrows select and play one after the other; ALL = the whole sample.
   Holding a slice number plays it too.
-  Drop files on the waveform = add them to the end, each one a new slice. On the bars above or below it = replace.
+  Drop files on the waveform = add them at END, each one a new slice. On the bars above or below it = replace.
   DIVIDE writes `name-1.wav`, `name-2.wav`... DIVIDE > PADS also fills the empty pads.
   With more than 8 slices it becomes DIVIDE > MULTI: an instrument named after the sample, one slice per key from C3 (note 60) up.
 - **Undo**: Cmd+Z, redo Cmd+Shift+Z (Windows: Ctrl), or the buttons: pads, settings, name, cuts, dropped files. Files already written to the card stay there.

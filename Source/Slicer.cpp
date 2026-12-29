@@ -27,6 +27,7 @@ void SliceView::setSample (SamplePtr s)
     stopPlaying();
     sample = std::move (s);
     cuts.clear();
+    end = getLength();
     hoverCut = dragCut = -1;
     selectedSlice = wholeSample;
     zoomAll();
@@ -47,15 +48,16 @@ int SliceView::getMinGap() const
 }
 
 /** Sorted, and never closer to each other or the ends than the shortest sample the Tonverk takes. */
-void SliceView::setCuts (std::vector<int> wanted)
+void SliceView::setCuts (std::vector<int> wanted, int newEnd)
 {
+    const int oldEnd = std::exchange (end, juce::jlimit (juce::jmin (getMinGap(), getLength()), getLength(), newEnd));
     std::sort (wanted.begin(), wanted.end());
     const auto old = std::exchange (cuts, {});
     int last = 0;
 
     for (auto c : wanted)
     {
-        if (c - last >= getMinGap() && getLength() - c >= getMinGap() && static_cast<int> (cuts.size()) < maxCuts)
+        if (c - last >= getMinGap() && end - c >= getMinGap() && static_cast<int> (cuts.size()) < maxCuts)
         {
             cuts.push_back (c);
             last = c;
@@ -68,6 +70,10 @@ void SliceView::setCuts (std::vector<int> wanted)
     {
         stopPlaying();
         selectedSlice = wholeSample;
+    }
+    else if (end != oldEnd)
+    {
+        stopPlaying();
     }
 
     changed();
@@ -99,6 +105,20 @@ void SliceView::removeCut (int index)
         --selectedSlice;
 
     changed();
+}
+
+/** Not before the last cut. */
+void SliceView::moveEnd (int s)
+{
+    const int first = juce::jmin (getLength(), (cuts.empty() ? 0 : cuts.back()) + getMinGap());
+    s = juce::jlimit (first, getLength(), s);
+
+    if (s != end)
+    {
+        stopPlaying();
+        end = s;
+        changed();
+    }
 }
 
 //==============================================================================
@@ -193,18 +213,27 @@ int SliceView::xToSample (int x) const
     return juce::jlimit (0, juce::jmax (0, getLength() - 1), juce::roundToInt (viewStart + (x - getWaveArea().getX()) * samplesPerPixel()));
 }
 
-int SliceView::findCutNear (int x, int tolerance) const
+int SliceView::findMarkerAt (juce::Point<int> p) const
 {
-    int best = -1, distance = tolerance + 1;
+    int best = -1, distance = 5;
 
     for (int i = 0; i < static_cast<int> (cuts.size()); ++i)
-        if (const int d = std::abs (sampleToX (cuts[static_cast<size_t> (i)]) - x); d < distance)
+        if (const int d = std::abs (sampleToX (cuts[static_cast<size_t> (i)]) - p.x); d < distance)
         {
             best = i;
             distance = d;
         }
 
+    if (sample != nullptr && (std::abs (sampleToX (end) - p.x) < distance || (best < 0 && getEndFlag().contains (p))))
+        best = static_cast<int> (cuts.size());
+
     return best;
+}
+
+/** The handle at the bottom, left of the end: also in reach when the end is at the edge. */
+juce::Rectangle<int> SliceView::getEndFlag() const
+{
+    return { sampleToX (end) - 34, getWaveArea().getBottom() - 18, 34, 18 };
 }
 
 /** The nearest zero crossing within 2 ms, so slices start and end without a click. */
@@ -232,7 +261,7 @@ int SliceView::snapToZero (int s) const
 //==============================================================================
 void SliceView::mouseMove (const juce::MouseEvent& e)
 {
-    const int cut = e.y >= getWaveArea().getY() ? findCutNear (e.x, 4) : -1;
+    const int cut = e.y >= getWaveArea().getY() ? findMarkerAt (e.getPosition()) : -1;
 
     if (cut != hoverCut)
     {
@@ -251,28 +280,36 @@ void SliceView::mouseExit (const juce::MouseEvent&)
 void SliceView::mouseDown (const juce::MouseEvent& e)
 {
     cutsAtMouseDown = cuts;
+    endAtMouseDown = end;
 
     if (sample == nullptr)
         return;
 
-    const int cut = findCutNear (e.x, 4);
+    const int cut = findMarkerAt (e.getPosition());
+    const bool afterEnd = xToSample (e.x) >= end;
 
     if (e.y < getWaveArea().getY())     // the number strip: listen
     {
+        if (afterEnd)
+            return;
+
         selectSlice (getSliceAt (e.x));
         playSelected();
         playingWhileHeld = true;
     }
     else if (e.mods.isPopupMenu())
     {
-        if (cut >= 0)
+        if (isEnd (cut))
+            moveEnd (getLength());
+        else if (cut >= 0)
             removeCut (cut);
     }
     else if (cut >= 0)
     {
         dragCut = cut;
+        dragOffset = isEnd (cut) ? sampleToX (end) - e.x : 0;       // the flag is beside the end
     }
-    else
+    else if (! afterEnd)
     {
         selectSlice (getSliceAt (e.x));
     }
@@ -283,10 +320,17 @@ void SliceView::mouseDrag (const juce::MouseEvent& e)
     if (dragCut < 0 || ! e.mouseWasDraggedSinceMouseDown())
         return;
 
+    if (isEnd (dragCut))
+    {
+        const int x = e.x + dragOffset;
+        moveEnd (x >= sampleToX (getLength()) ? getLength() : snapToZero (xToSample (x)));
+        return;
+    }
+
     stopPlaying();
     const auto n = static_cast<size_t> (dragCut);
     const int lo = (n == 0 ? 0 : cuts[n - 1]) + getMinGap();
-    const int hi = (n + 1 < cuts.size() ? cuts[n + 1] : getLength()) - getMinGap();
+    const int hi = (n + 1 < cuts.size() ? cuts[n + 1] : end) - getMinGap();
     cuts[n] = juce::jlimit (lo, juce::jmax (lo, hi), snapToZero (xToSample (e.x)));
     changed();
 }
@@ -301,6 +345,8 @@ void SliceView::mouseUp (const juce::MouseEvent&)
 
     if (cuts != cutsAtMouseDown && onEdit)
         onEdit (cuts.size() < cutsAtMouseDown.size() ? "DELETE CUT" : "MOVE CUT");
+    else if (end != endAtMouseDown && onEdit)
+        onEdit ("MOVE END");
 }
 
 void SliceView::mouseDoubleClick (const juce::MouseEvent& e)
@@ -311,7 +357,17 @@ void SliceView::mouseDoubleClick (const juce::MouseEvent& e)
 
     const auto before = cuts.size();
 
-    if (const int cut = findCutNear (e.x, 4); cut >= 0)
+    if (const int cut = findMarkerAt (e.getPosition()); isEnd (cut))
+    {
+        if (end != getLength())
+        {
+            moveEnd (getLength());
+
+            if (onEdit)
+                onEdit ("MOVE END");
+        }
+    }
+    else if (cut >= 0)
         removeCut (cut);
     else
         addCut (e.x);
@@ -407,7 +463,7 @@ void SliceView::paint (juce::Graphics& g)
     for (size_t i = 0; i < numSlices; ++i)
     {
         const int x0 = sampleToX (i == 0 ? 0 : cuts[i - 1]);
-        const int x1 = i < cuts.size() ? sampleToX (cuts[i]) : sampleToX (getLength());
+        const int x1 = i < cuts.size() ? sampleToX (cuts[i]) : sampleToX (end);
         const bool lit = playing && (playingSlice == wholeSample || static_cast<int> (i) == playingSlice);
         const bool selected = static_cast<int> (i) == selectedSlice;
 
@@ -442,11 +498,27 @@ void SliceView::paint (juce::Graphics& g)
         g.fillRect (static_cast<float> (r.getX() + static_cast<int> (x)), top, 1.0f, juce::jmax (1.0f, bottom - top));
     }
 
+    const int endX = sampleToX (end);
+
+    if (end < getLength() && endX < r.getRight())       // in no slice
+    {
+        g.setColour (Palette::patternBg.withAlpha (0.7f));
+        g.fillRect (r.withLeft (juce::jmax (r.getX(), endX)));
+    }
+
     for (int i = 0; i < static_cast<int> (cuts.size()); ++i)
     {
         g.setColour (i == hoverCut || i == dragCut ? Palette::panelTextHi : Palette::accent);
         g.fillRect (sampleToX (cuts[static_cast<size_t> (i)]), r.getY() - stripHeight, 1, r.getHeight() + stripHeight);
     }
+
+    // The line is left of the end, to be seen when that's the edge
+    const auto flag = getEndFlag();
+    g.setColour (isEnd (hoverCut) || isEnd (dragCut) ? Palette::panelTextHi : Palette::accent);
+    g.fillRect (endX - 2, r.getY() - stripHeight, 2, r.getHeight() + stripHeight);
+    g.fillRect (flag);
+    g.setColour (Palette::patternBg);
+    g.drawText ("END", flag, juce::Justification::centred, false);
 
     if (playhead >= 0)
     {
@@ -492,7 +564,7 @@ Slicer::Slicer (Session& s) : session (s), view (s)
     zoomOut.onClick      = [this] { view.zoom (2.0); };
     zoomIn.onClick       = [this] { view.zoom (0.5); };
     zoomFull.onClick     = [this] { view.zoomAll(); };
-    playButton.onClick   = [this] { view.isPlaying() ? view.stopPlaying() : view.playSelected(); };
+    playButton.onClick   = [this] { playOrStop(); };
     sliceBox.formatter   = [] (int v) { return v == 0 ? juce::String ("ALL") : juce::String (v); };
     sliceBox.onValueChange = [this] (int v) { view.selectSlice (v - 1); view.playSelected(); };
     view.onChange        = [this] { update(); };
@@ -508,7 +580,7 @@ void Slicer::setState (const State& s)
     if (s.sample != view.getSample())       // else keep the zoom
         view.setSample (s.sample);
 
-    view.setCuts (s.cuts);
+    view.setCuts (s.cuts, s.end);
 }
 
 void Slicer::open (const juce::File& f)
@@ -538,7 +610,7 @@ void Slicer::append (const juce::Array<juce::File>& files)
     std::vector<juce::AudioBuffer<float>> parts;
     juce::StringArray problems;
 
-    const auto addPart = [&] (const Sample& s)
+    const auto addPart = [&] (const Sample& s, int end = std::numeric_limits<int>::max())
     {
         if (parts.empty())
             rate = s.rate;
@@ -546,14 +618,14 @@ void Slicer::append (const juce::Array<juce::File>& files)
         // Silence after anything too short to be a slice
         auto part = resample (s.buffer, s.rate / rate);
         const int shortest = static_cast<int> (std::ceil (minCardSamples * rate / cardRate));
-        part.setSize (part.getNumChannels(), juce::jmax (part.getNumSamples(), shortest), true, true);
+        part.setSize (part.getNumChannels(), juce::jmax (juce::jmin (part.getNumSamples(), end), shortest), true, true);
         total += part.getNumSamples();
         channels = juce::jmax (channels, part.getNumChannels());
         parts.push_back (std::move (part));
     };
 
     if (old != nullptr)
-        addPart (*old);
+        addPart (*old, view.getEnd());
 
     for (const auto& f : files)
     {
@@ -623,7 +695,7 @@ void Slicer::autoSlice()
 {
     if (const auto s = view.getSample())
     {
-        auto starts = findTransientSlices (s->buffer, s->rate, countBox.getValue());
+        auto starts = findTransientSlices (s->buffer, view.getEnd(), s->rate, countBox.getValue());
         starts.erase (starts.begin());      // always 0
         view.setCuts (std::move (starts));
         edited ("AUTO SLICE");
@@ -644,7 +716,7 @@ void Slicer::divide (bool toPads)
     }
 
     const bool instrument = toPads && needsInstrument();
-    const auto result = (instrument ? makeInstrument : divideSample) (*s, file.getFileNameWithoutExtension(), view.getCuts(), session.card);
+    const auto result = (instrument ? makeInstrument : divideSample) (*s, file.getFileNameWithoutExtension(), view.getCuts(), view.getEnd(), session.card);
 
     if (result.error.isNotEmpty())
         session.say (result.error, true);
@@ -662,7 +734,7 @@ void Slicer::update()
     const bool loaded = view.getSample() != nullptr;
     const auto n = static_cast<int> (view.getCuts().size());
 
-    info.setText (loaded ? file.getFileName() + (numFiles > 1 ? " +" + juce::String (numFiles - 1) : juce::String()) + "   " + juce::String (view.getLength() / view.getSample()->rate, 2) + " s   "
+    info.setText (loaded ? file.getFileName() + (numFiles > 1 ? " +" + juce::String (numFiles - 1) : juce::String()) + "   " + juce::String (view.getEnd() / view.getSample()->rate, 2) + " s   "
                              + juce::String (n + 1) + (n == 0 ? " SLICE" : " SLICES")
                          : juce::String());
 
@@ -684,7 +756,7 @@ void Slicer::paint (juce::Graphics& g)
     g.fillAll (Palette::panel);
     g.setColour (Palette::accent);
     g.setFont (uiFont (14.0f));
-    g.drawText ("DOUBLE-CLICK ON WAVE TO CREATE SLICE", hintArea, juce::Justification::centredLeft);
+    g.drawText ("DOUBLE-CLICK ON WAVE TO CREATE SLICE  SPACE = PLAY", hintArea, juce::Justification::centredLeft);
 }
 
 void Slicer::resized()

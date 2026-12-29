@@ -120,14 +120,14 @@ struct DivideResult
     juce::String error;
 };
 
-/** Writes name-1.wav, name-2.wav... cuts = sorted inner cut positions in source samples. */
-DivideResult divideSample (const Sample&, const juce::String& name, const std::vector<int>& cuts, const Card&);
+/** Writes name-1.wav, name-2.wav... cuts = sorted inner cut positions in source samples, end = where the last slice ends. */
+DivideResult divideSample (const Sample&, const juce::String& name, const std::vector<int>& cuts, int end, const Card&);
 
 /** The note of an instrument's first slice, c3 in Elektron's file names. The others follow in semitones. */
 static constexpr int firstSliceNote = 60;
 
 /** Writes the slices as a Multi Player instrument: User/Multi-sampled Instruments/name/name.elmulti and its samples.
     Never overwrites: name_2... if there's another instrument of that name. The result's files are the samples. */
-DivideResult makeInstrument (const Sample&, const juce::String& name, const std::vector<int>& cuts, const Card&);
+DivideResult makeInstrument (const Sample&, const juce::String& name, const std::vector<int>& cuts, int end, const Card&);
 
 } // namespace kw

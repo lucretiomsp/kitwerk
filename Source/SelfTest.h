@@ -180,6 +180,52 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
     view.mouseUp (mouse (x * 2, 5, x * 2, 1, false, false));
     check (close.size() == 3 && view.getCuts() == close && view.getSelectedSlice() == 3 && ! view.isPlaying(), "the number strip plays while held");
 
+    // The end
+    {
+        const int right = view.getWidth() - 3, bottom = view.getHeight() - 8;
+        const auto drag = [&] (int from, int to, int atY)
+        {
+            view.mouseDown (mouse (from, atY, from, 1, false, false));
+            view.mouseDrag (mouse (to, atY, from, 1, false, true));
+            view.mouseUp (mouse (to, atY, from, 1, false, true));
+        };
+        main.getSlicer().open (hits);
+        check (view.getEnd() == 48000, "the end is the sample's at first");
+        view.setCuts ({ 12000, 24000 });
+        drag (right, x * 2, y);
+        const int end = view.getEnd();
+        check (std::abs (end - 32000) < 300 && view.getCuts().size() == 2, "dragging the end moves it");
+        doubleClick (x * 2 + 60);
+        check (view.getCuts().size() == 2 && view.getEnd() == end, "no cuts after it");
+        main.getSlicer().divide (false);
+        bool stops = false;
+
+        for (const auto& f : kitwerk.findChildFiles (juce::File::findFiles, false, "hits_*-3.wav"))
+            if (const auto s = session.cache.get (f, error))
+                stops = stops || s->buffer.getNumSamples() == end - 24000;
+
+        check (stops, "the last slice stops there");
+        main.getSlicer().autoSlice();
+        check (view.getCuts().size() == 2 && view.getEnd() == end, "auto slice only looks before it");
+        drag (x * 2 - 15, x, bottom);
+        check (view.getEnd() > view.getCuts().back() && view.getEnd() < view.getCuts().back() + 200, "its flag drags it too, no further than the last cut");
+        click (2 + static_cast<int> (view.getEnd() * (view.getWidth() - 4.0) / 48000) + 1, 1, true);
+        check (view.getEnd() == 48000 && view.getCuts().size() == 2, "a right-click puts it back");
+        drag (right, x * 2, y);
+        drag (x * 2, right + 20, y);
+        check (view.getEnd() == 48000, "so does dragging it to the edge");
+        drag (right, x * 2, y);
+        main.undo();
+        check (view.getEnd() == 48000, "undo moving the end");
+        main.redo();
+        check (view.getEnd() == end, "and redo");
+        view.setCuts ({ 12000 }, 24000);
+        main.getSlicer().append ({ hits });
+        check (view.getLength() == 72000 && view.getEnd() == 72000 && view.getCuts() == std::vector<int> { 12000, 24000 }, "added files start at the end");
+        main.getSlicer().open (hits);
+        view.setCuts (close);
+    }
+
     // PLAY and SLICE
     int found = 0;
 
@@ -212,6 +258,15 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
     }
 
     check (found == 2, "there are PLAY and SLICE");
+    const juce::KeyPress space (juce::KeyPress::spaceKey);
+    view.selectSlice (1);
+    main.keyPressed (space);
+    main.keyPressed (space);
+    check (view.isPlaying(), "space plays, holding it changes nothing");
+    main.keyStateChanged (false);
+    main.keyPressed (space);
+    main.keyStateChanged (false);
+    check (! view.isPlaying() && view.getSelectedSlice() == 1, "space again stops");
 
     // Dropping files: on the waveform they're added, on the bars they replace it
     auto& slicer = main.getSlicer();
@@ -478,6 +533,13 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
         w.undo();
         check (v.getCuts() == joinedCuts, "undo AUTO");
 
+        w.addToPad (7, { source });      // plays it too
+        w.selectPad (0);
+        const int playsBefore = w.getSession().player.getPlayCount (7);
+        w.keyPressed (juce::KeyPress ('8', 0, '8'));
+        check (w.getSession().player.getPlayCount (7) == playsBefore + 1, "key 8 plays pad 8");
+        w.undo();
+
         w.addToPad (2, { source });
         w.addToPad (3, { cd, onCard });
         w.selectPad (0);
@@ -550,6 +612,7 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
 
     // The picture
     main.getSlicer().open (computer.getChildFile ("gone.wav"));
+    view.setCuts ({}, 42000);
     main.getSlicer().autoSlice();
     kit.pads[7].settings = { -6, -20, 3, true };
     main.openKit (file);
