@@ -8,9 +8,10 @@ namespace kw
 //==============================================================================
 /** The left pane: folders, samples and kits.
     Click a sample: hear it.  Double-click: folder = enter, sample = put on the pad, kit = open.
-    Drag samples onto a pad or the slicer.
+    Drag samples onto a pad or the slicer.  Drop a folder here: show it.
 */
 class Browser  : public juce::Component,
+                 public juce::FileDragAndDropTarget,
                  private juce::ListBoxModel
 {
 public:
@@ -25,10 +26,18 @@ public:
     std::function<void (const juce::File&)> onOpenSample, onOpenKit, onSlice;
 
     void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
     void resized() override;
+
+    bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragEnter (const juce::StringArray&, int, int) override    { setHot (true); }
+    void fileDragExit (const juce::StringArray&) override               { setHot (false); }
+    void filesDropped (const juce::StringArray&, int, int) override;
 
 private:
     Session& session;
+    bool hot = false;
+    void setHot (bool h)                                                { hot = h; repaint(); }
     juce::File folder;
     std::vector<juce::File> files;
     juce::ListBox list { {}, this };

@@ -227,6 +227,17 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
     check (instruments.getChildFile ("tiny/tiny.elmulti").existsAsFile() && instruments.getChildFile ("tiny").getNumberOfChildFiles (juce::File::findFiles) == 65,
            "dropped files become an instrument, a key each");
 
+    // Dropping a folder on the left pane
+    for (auto* c : main.getChildren())
+        if (auto* browser = dynamic_cast<Browser*> (c))
+        {
+            check (browser->isInterestedInFileDrag ({ computer.getFullPathName() }) && ! browser->isInterestedInFileDrag ({ hits.getFullPathName() }),
+                   "the browser takes a folder, not a file");
+            browser->filesDropped ({ computer.getFullPathName() }, 10, 100);
+            browser->select ({ hits });
+            check (browser->getFolder() == computer && browser->getSelected() == hits, "a dropped folder is shown");
+        }
+
     // Kit: reference, copy, convert, render, round robin
     main.addToPad (4, { onCard });
     main.addToPad (5, { hits, onCard });

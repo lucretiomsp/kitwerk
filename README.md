@@ -29,7 +29,7 @@ To publish them as a GitHub release, tag the version that is in `CMakeLists.txt`
 ## Use
 
 - **Card**: found by itself when the Tonverk is in USB disk mode. Or click the card button and choose a folder.
-- **Browser**: click = hear, double-click = put on the selected pad / open the kit, drag to a pad or the slicer.
+- **Browser**: click = hear, double-click = put on the selected pad / open the kit, drag to a pad or the slicer. Drop a folder from the Finder on it to show that folder.
 - **Pads**: click or keys 1-8. More than one sample on a pad = round robin,
   in the order chosen below the list: FORWARD, PING-PONG, REVERSE, RANDOM or RANDOM NO REPEAT.
 - **Slicer**: click = cut, drag = move, right-click or double-click a cut = delete, hold a slice number = hear it.

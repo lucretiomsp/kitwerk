@@ -194,6 +194,26 @@ void Browser::paint (juce::Graphics& g)
     drawAmigaBevel (g, list.getBounds().expanded (2), true);
 }
 
+void Browser::paintOverChildren (juce::Graphics& g)
+{
+    if (hot)
+    {
+        g.setColour (Palette::accent);
+        g.drawRect (list.getBounds(), 2);
+    }
+}
+
+bool Browser::isInterestedInFileDrag (const juce::StringArray& paths)
+{
+    return paths.size() == 1 && juce::File (paths[0]).isDirectory();
+}
+
+void Browser::filesDropped (const juce::StringArray& paths, int, int)
+{
+    setHot (false);
+    setFolder (juce::File (paths[0]));
+}
+
 void Browser::resized()
 {
     auto r = getLocalBounds();
