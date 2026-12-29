@@ -11,6 +11,12 @@ JUCE is taken from `../../tracktion_engine/modules/juce`; use `-DKITWERK_JUCE_DI
 
 Test (needs a new, empty folder): `Kitwerk --selftest <folder> [kit.eldrum]`
 
+## Release (macOS)
+
+    ./release.sh              # build, sign, notarize, staple -> dist/Kitwerk-<version>-macOS.zip
+    ./release.sh --sign-only  # build and sign, no notarization
+    ./release.sh --no-build   # sign and notarize the existing build
+
 ## Use
 
 - **Card**: found by itself when the Tonverk is in USB disk mode. Or click the card button and choose a folder.
