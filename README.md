@@ -17,6 +17,15 @@ Test (needs a new, empty folder): `Kitwerk --selftest <folder> [kit.eldrum]`
     ./release.sh --sign-only  # build and sign, no notarization
     ./release.sh --no-build   # sign and notarize the existing build
 
+## Release (Windows)
+
+GitHub Actions (`.github/workflows/windows.yml`) builds, tests and packages every push to `main`:
+the installer and a portable zip are under Artifacts on the run's page. Neither is code-signed.
+
+To publish them as a GitHub release, tag the version that is in `CMakeLists.txt`:
+
+    git tag v0.1.0 && git push origin v0.1.0
+
 ## Use
 
 - **Card**: found by itself when the Tonverk is in USB disk mode. Or click the card button and choose a folder.
@@ -27,7 +36,7 @@ Test (needs a new, empty folder): `Kitwerk --selftest <folder> [kit.eldrum]`
   Drop files on the waveform = add them to the end, each one a new slice. On the bars above or below it = replace.
   DIVIDE writes `name-1.wav`, `name-2.wav`... DIVIDE > PADS also fills the empty pads.
   With more than 8 slices it becomes DIVIDE > MULTI: an instrument named after the sample, one slice per key from C3 (note 60) up.
-- **Undo**: Cmd+Z, redo Cmd+Shift+Z, or the buttons: pads, settings, name, cuts, dropped files. Files already written to the card stay there.
+- **Undo**: Cmd+Z, redo Cmd+Shift+Z (Windows: Ctrl), or the buttons: pads, settings, name, cuts, dropped files. Files already written to the card stay there.
 
 ## What goes on the card
 

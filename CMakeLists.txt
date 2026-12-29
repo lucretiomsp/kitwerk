@@ -21,6 +21,11 @@ if (APPLE AND NOT CMAKE_OSX_DEPLOYMENT_TARGET)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "12.0" CACHE STRING "" FORCE)
 endif()
 
+if (MSVC)
+    # Static C/C++ runtime: the exe runs on any Windows without the VC++ redistributable
+    set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+endif()
+
 add_subdirectory("${KITWERK_JUCE_DIR}" ./juce)
 
 juce_add_gui_app(Kitwerk

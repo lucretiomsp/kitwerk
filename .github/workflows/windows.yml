@@ -1,0 +1,133 @@
+name: Windows
+
+# Builds Kitwerk for Windows (x64, static runtime: runs on any Windows 10/11 without the VC++
+# redistributable), runs its self-test, and uploads a portable zip and an installer.
+# Tags v* also publish both as a GitHub release.
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+env:
+  # The JUCE commit of the local checkout (../../tracktion_engine/modules/juce), 9.0.4 + 26 commits.
+  # LondonTracker's submenu patch on it is left out: Kitwerk has no submenus.
+  JUCE_REF: 7ff644f65d7daa1428c34b9738ebb5c449dc9172
+
+jobs:
+  build:
+    name: Windows x64
+    runs-on: windows-2022
+    timeout-minutes: 45
+    permissions:
+      contents: write   # tag builds publish a release
+
+    steps:
+      - name: Checkout Kitwerk
+        uses: actions/checkout@v4
+
+      - name: Checkout JUCE
+        uses: actions/checkout@v4
+        with:
+          repository: juce-framework/JUCE
+          ref: ${{ env.JUCE_REF }}
+          path: deps/JUCE
+
+      # Release files are named after the version in CMakeLists.txt: a tag has to agree with it
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -nE 's/^project\(Kitwerk VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          [ -n "$version" ] || { echo "::error::No version found in CMakeLists.txt"; exit 1; }
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "$GITHUB_REF_NAME" = "v$version" ] || { echo "::error::Tag $GITHUB_REF_NAME, but CMakeLists.txt says $version"; exit 1; }
+            suffix=$version
+          else
+            suffix=$version-${GITHUB_SHA:0:8}
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "suffix=$suffix" >> "$GITHUB_OUTPUT"
+
+      - name: Configure
+        shell: bash
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64 -DKITWERK_JUCE_DIR="$GITHUB_WORKSPACE/deps/JUCE"
+
+      - name: Build
+        shell: bash
+        run: cmake --build build --config Release --parallel
+
+      - name: Self-test
+        shell: bash
+        run: |
+          mkdir -p test-output
+          timeout 300 build/Kitwerk_artefacts/Release/Kitwerk.exe --selftest test-output/card d9lego.eldrum | tee test-output/selftest.log
+          grep -q "all passed" test-output/selftest.log
+
+      - name: Upload test output
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output
+          path: test-output
+          if-no-files-found: ignore
+
+      - name: Package (portable zip)
+        id: package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $name = "Kitwerk-${{ steps.version.outputs.suffix }}-windows-x64"
+          $stage = "dist/$name"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item build/Kitwerk_artefacts/Release/Kitwerk.exe, README.md $stage
+          Compress-Archive -Path $stage -DestinationPath "dist/$name.zip"
+          "stage=$stage" >> $env:GITHUB_OUTPUT
+          "zip=dist/$name.zip" >> $env:GITHUB_OUTPUT
+          "name=$name" >> $env:GITHUB_OUTPUT
+
+      - name: Installer (Inno Setup)
+        id: installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          $name = "Kitwerk-${{ steps.version.outputs.suffix }}-windows-x64-setup"
+          $stage = (Resolve-Path "${{ steps.package.outputs.stage }}").Path
+          & $iscc "/DAppVersion=${{ steps.version.outputs.version }}" "/DSourceDir=$stage" "/DOutputName=$name" "/DOutputDir=$PWD\dist" Packaging/windows-installer.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "exe=dist/$name.exe" >> $env:GITHUB_OUTPUT
+          "name=$name" >> $env:GITHUB_OUTPUT
+
+      - name: Test the installer (install, self-test the installed app)
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dir = "$env:RUNNER_TEMP\KitwerkInstalled"
+          $p = Start-Process "${{ steps.installer.outputs.exe }}" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CURRENTUSER", "/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The installer failed with exit code $($p.ExitCode)" }
+          $p = Start-Process "$dir\Kitwerk.exe" -ArgumentList "--selftest", "$env:RUNNER_TEMP\KitwerkInstalledTest" -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The installed app's self-test failed with exit code $($p.ExitCode)" }
+
+      - name: Upload portable zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.name }}
+          path: ${{ steps.package.outputs.zip }}
+
+      - name: Upload installer
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.installer.outputs.name }}
+          path: ${{ steps.installer.outputs.exe }}
+
+      - name: Publish release (tags)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ steps.package.outputs.zip }}
+            ${{ steps.installer.outputs.exe }}
