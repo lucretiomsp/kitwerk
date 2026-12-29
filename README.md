@@ -1,6 +1,6 @@
 # Kitwerk
 
-Makes drum kits (`.eldrum`) for the Subtracks machine of the Elektron Tonverk.
+Makes drum kits (`.eldrum`) for the Subtracks machine of the Elektron Tonverk, and sliced instruments (`.elmulti`) for its Multi Player.
 
 ## Build
 
@@ -23,11 +23,16 @@ Test (needs a new, empty folder): `Kitwerk --selftest <folder> [kit.eldrum]`
 - **Browser**: click = hear, double-click = put on the selected pad / open the kit, drag to a pad or the slicer.
 - **Pads**: click or keys 1-8. More than one sample on a pad = round robin.
 - **Slicer**: click = cut, drag = move, right-click or double-click a cut = delete, hold a slice number = hear it.
+  Drop files on the waveform = add them to the end, each one a new slice. On the bars above or below it = replace.
   DIVIDE writes `name-1.wav`, `name-2.wav`... DIVIDE > PADS also fills the empty pads.
+  With more than 8 slices it becomes DIVIDE > MULTI: an instrument named after the sample, one slice per key from C3 (note 60) up.
+- **Undo**: Cmd+Z, redo Cmd+Shift+Z, or the buttons: pads, settings, name, cuts, dropped files. Files already written to the card stay there.
 
 ## What goes on the card
 
 - `User/Drum Sets/<kit>.eldrum`
+- `User/Multi-sampled Instruments/<sample>/`: `<sample>.elmulti` and its slices, `<sample>-000-060-c3.wav`...
+  If another instrument has that name, `<sample>_2`. Nothing is overwritten.
 - `User/Single Samples/kitwerk/`: slices, and samples that were not on the card. Nothing there is ever overwritten.
 - `.eldrum` has no volume, pan, tune or reverse. A pad that uses them gets a rendered copy of its sample.
   The settings are kept as `# kitwerk-` comments in the kit, so they can still be changed later.

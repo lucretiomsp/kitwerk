@@ -87,6 +87,15 @@ void SliceView::zoomAll()
     setViewStart (0.0);
 }
 
+void SliceView::setDropText (const juce::String& text)
+{
+    if (dropText != text)
+    {
+        dropText = text;
+        repaint();
+    }
+}
+
 void SliceView::zoom (double factor, int anchorX)
 {
     const auto r = getWaveArea();
@@ -168,6 +177,8 @@ void SliceView::mouseExit (const juce::MouseEvent&)
 
 void SliceView::mouseDown (const juce::MouseEvent& e)
 {
+    cutsAtMouseDown = cuts;
+
     if (sample == nullptr)
         return;
 
@@ -229,6 +240,9 @@ void SliceView::mouseUp (const juce::MouseEvent&)
 
     dragCut = playingSlice = -1;
     repaint();
+
+    if (cuts != cutsAtMouseDown && onEdit)
+        onEdit (cuts.size() > cutsAtMouseDown.size() ? "CUT" : cuts.size() < cutsAtMouseDown.size() ? "DELETE CUT" : "MOVE CUT");
 }
 
 void SliceView::mouseDoubleClick (const juce::MouseEvent& e)
@@ -236,7 +250,12 @@ void SliceView::mouseDoubleClick (const juce::MouseEvent& e)
     // The first click of a double-click on empty waveform has just added a cut: this takes it away again
     if (e.y >= getWaveArea().getY())
         if (const int cut = findCutNear (e.x, 4); cut >= 0)
+        {
             removeCut (cut);
+
+            if (onEdit)
+                onEdit ("DELETE CUT");
+        }
 }
 
 void SliceView::mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w)
@@ -296,7 +315,14 @@ void SliceView::paint (juce::Graphics& g)
     {
         g.setColour (Palette::dimText);
         g.setFont (uiFont (14.0f));
-        g.drawText ("DROP A SAMPLE HERE TO SLICE IT", getLocalBounds(), juce::Justification::centred);
+        g.drawText ("DROP SAMPLES HERE TO SLICE THEM", getLocalBounds(), juce::Justification::centred);
+
+        if (dropText.isNotEmpty())
+        {
+            g.setColour (Palette::accent);
+            g.drawRect (r, 3);
+        }
+
         return;
     }
 
@@ -355,6 +381,18 @@ void SliceView::paint (juce::Graphics& g)
         g.setColour (Palette::panelTextHi);
         g.fillRect (sampleToX (playhead), r.getY(), 1, r.getHeight());
     }
+
+    if (dropText.isNotEmpty())
+    {
+        const auto box = r.withSizeKeepingCentre (juce::jmin (r.getWidth(), 260), 36);
+        g.setColour (Palette::patternBg.withAlpha (0.9f));
+        g.fillRect (box);
+        g.setColour (Palette::accent);
+        g.drawRect (r, 3);
+        g.drawRect (box, 1);
+        g.setFont (uiFont (16.0f));
+        g.drawText (dropText, box, juce::Justification::centred);
+    }
 }
 
 //==============================================================================
@@ -375,14 +413,26 @@ Slicer::Slicer (Session& s) : session (s), view (s)
     scrollBar.addListener (this);
 
     autoButton.onClick   = [this] { autoSlice(); };
-    clearButton.onClick  = [this] { view.setCuts ({}); };
+    clearButton.onClick  = [this] { view.setCuts ({}); edited ("CLEAR CUTS"); };
     divideButton.onClick = [this] { divide (false); };
     padsButton.onClick   = [this] { divide (true); };
     zoomOut.onClick      = [this] { view.zoom (2.0); };
     zoomIn.onClick       = [this] { view.zoom (0.5); };
     zoomFull.onClick     = [this] { view.zoomAll(); };
     view.onChange        = [this] { update(); };
+    view.onEdit          = [this] (const juce::String& what) { edited (what); };
     update();
+}
+
+void Slicer::setState (const State& s)
+{
+    file = s.file;
+    numFiles = s.numFiles;
+
+    if (s.sample != view.getSample())       // else keep the zoom
+        view.setSample (s.sample);
+
+    view.setCuts (s.cuts);
 }
 
 void Slicer::open (const juce::File& f)
@@ -392,12 +442,105 @@ void Slicer::open (const juce::File& f)
     if (auto s = session.cache.get (f, error))
     {
         file = f;
+        numFiles = 1;
         view.setSample (std::move (s));
+        edited ("LOAD " + f.getFileName());
     }
     else
     {
         session.say (error, true);
     }
+}
+
+void Slicer::append (const juce::Array<juce::File>& files)
+{
+    const auto old = view.getSample();
+    auto cuts = view.getCuts();
+    auto first = file;
+    double rate = 0.0;      // the first sample sets it
+    int total = 0, channels = 1, added = 0;
+    std::vector<juce::AudioBuffer<float>> parts;
+    juce::StringArray problems;
+
+    const auto addPart = [&] (const Sample& s)
+    {
+        if (parts.empty())
+            rate = s.rate;
+
+        // Silence after anything too short to be a slice
+        auto part = resample (s.buffer, s.rate / rate);
+        const int shortest = static_cast<int> (std::ceil (minCardSamples * rate / cardRate));
+        part.setSize (part.getNumChannels(), juce::jmax (part.getNumSamples(), shortest), true, true);
+        total += part.getNumSamples();
+        channels = juce::jmax (channels, part.getNumChannels());
+        parts.push_back (std::move (part));
+    };
+
+    if (old != nullptr)
+        addPart (*old);
+
+    for (const auto& f : files)
+    {
+        juce::String error;
+        const auto s = session.cache.get (f, error);
+
+        if (s == nullptr)
+        {
+            problems.add (error);
+            continue;
+        }
+
+        if (parts.empty())
+        {
+            first = f;
+        }
+        else
+        {
+            if (static_cast<int> (cuts.size()) >= SliceView::maxCuts)
+            {
+                problems.add ("NO MORE THAN " + juce::String (SliceView::maxCuts + 1) + " SLICES");
+                break;
+            }
+
+            if (total / rate + s->buffer.getNumSamples() / s->rate > maxLoadSeconds)
+            {
+                problems.add ("NO ROOM FOR " + f.getFileName() + " (10 MINUTES AT MOST)");
+                continue;
+            }
+
+            cuts.push_back (total);
+        }
+
+        addPart (*s);
+        ++added;
+    }
+
+    if (added > 0)
+    {
+        auto joined = std::make_shared<Sample>();
+        joined->rate = rate;
+        joined->buffer.setSize (channels, total);
+        int start = 0;
+
+        for (const auto& part : parts)
+        {
+            for (int ch = 0; ch < channels; ++ch)       // mono goes to both sides
+                joined->buffer.copyFrom (ch, start, part, juce::jmin (ch, part.getNumChannels() - 1), 0, part.getNumSamples());
+
+            start += part.getNumSamples();
+        }
+
+        file = first;
+        numFiles = (old != nullptr ? numFiles : 0) + added;
+        view.setSample (std::move (joined));
+        view.setCuts (std::move (cuts));
+        edited ("ADD " + juce::String (added) + (added == 1 ? " SAMPLE" : " SAMPLES"));
+    }
+
+    if (! problems.isEmpty())
+        session.say (problems.joinIntoString (", "), true);
+    else if (added > 0)
+        session.say ("ADDED " + juce::String (added) + (added == 1 ? " SAMPLE" : " SAMPLES"), false);
 }
 
 void Slicer::autoSlice()
@@ -407,6 +550,7 @@ void Slicer::autoSlice()
         auto starts = findTransientSlices (s->buffer, s->rate, countBox.getValue());
         starts.erase (starts.begin());      // always 0
         view.setCuts (std::move (starts));
+        edited ("AUTO SLICE");
     }
 }
 
@@ -423,10 +567,16 @@ void Slicer::divide (bool toPads)
         return;
     }
 
-    const auto result = divideSample (*s, file.getFileNameWithoutExtension(), view.getCuts(), session.card);
+    const bool instrument = toPads && needsInstrument();
+    const auto result = (instrument ? makeInstrument : divideSample) (*s, file.getFileNameWithoutExtension(), view.getCuts(), session.card);
 
     if (result.error.isNotEmpty())
         session.say (result.error, true);
+    else if (instrument)
+    {
+        if (onInstrument)
+            onInstrument (result.files);
+    }
     else if (onDivided)
         onDivided (result.files, toPads);
 }
@@ -436,12 +586,14 @@ void Slicer::update()
     const bool loaded = view.getSample() != nullptr;
     const auto n = static_cast<int> (view.getCuts().size());
 
-    info.setText (loaded ? file.getFileName() + "   " + juce::String (view.getLength() / view.getSample()->rate, 2) + " s   "
+    info.setText (loaded ? file.getFileName() + (numFiles > 1 ? " +" + juce::String (numFiles - 1) : juce::String()) + "   " + juce::String (view.getLength() / view.getSample()->rate, 2) + " s   "
                              + juce::String (n + 1) + (n == 0 ? " SLICE" : " SLICES")
                          : juce::String());
 
     for (auto* b : { &autoButton, &clearButton, &divideButton, &padsButton, &zoomOut, &zoomIn, &zoomFull })
         b->setEnabled (loaded);
+
+    padsButton.setButtonText (needsInstrument() ? "DIVIDE > MULTI" : "DIVIDE > PADS");
 
     scrollBar.setRangeLimits (0.0, juce::jmax (1, view.getLength()), juce::dontSendNotification);
     scrollBar.setCurrentRange (view.getViewStart(), view.getViewLength(), juce::dontSendNotification);
@@ -471,8 +623,47 @@ void Slicer::resized()
 }
 
 bool Slicer::isInterestedInDragSource (const SourceDetails& d)      { return ! getDraggedFiles (d.description).isEmpty(); }
-void Slicer::itemDropped (const SourceDetails& d)                   { open (getDraggedFiles (d.description).getFirst()); }
-bool Slicer::isInterestedInFileDrag (const juce::StringArray& f)    { return f.size() == 1 && session.cache.canRead (juce::File (f[0])); }
-void Slicer::filesDropped (const juce::StringArray& f, int, int)    { open (juce::File (f[0])); }
+void Slicer::itemDropped (const SourceDetails& d)                   { drop (getDraggedFiles (d.description), d.localPosition.y); }
+
+bool Slicer::isInterestedInFileDrag (const juce::StringArray& paths)
+{
+    return ! paths.isEmpty() && std::all_of (paths.begin(), paths.end(), [this] (const juce::String& p) { return session.cache.canRead (juce::File (p)); });
+}
+
+void Slicer::filesDropped (const juce::StringArray& paths, int, int y)
+{
+    juce::Array<juce::File> files;
+
+    for (const auto& p : paths)
+        files.add (juce::File (p));
+
+    drop (files, y);
+}
+
+void Slicer::showDrop (int y)
+{
+    view.setDropText (view.getSample() == nullptr ? "LOAD" : dropReplaces (y) ? "REPLACE" : "ADD TO THE END");
+}
+
+void Slicer::drop (const juce::Array<juce::File>& files, int y)
+{
+    view.setDropText ({});
+
+    if (dropReplaces (y))
+    {
+        juce::String error;
+
+        // Keep what's there if none of them can be read
+        if (std::none_of (files.begin(), files.end(), [&] (const juce::File& f) { return session.cache.get (f, error) != nullptr; }))
+        {
+            session.say (error, true);
+            return;
+        }
+
+        view.setSample ({});
+    }
+
+    append (files);
+}
 
 } // namespace kw

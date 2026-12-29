@@ -79,6 +79,21 @@ private:
 };
 
 //==============================================================================
+/** Leaves undo / redo to the window, which has one history for everything. */
+class NameEditor  : public juce::TextEditor
+{
+public:
+    static bool isUndoKey (const juce::KeyPress& k)     { return k == juce::KeyPress ('z', juce::ModifierKeys::commandModifier, 0); }
+    static bool isRedoKey (const juce::KeyPress& k)
+    {
+        return k == juce::KeyPress ('z', juce::ModifierKeys::commandModifier | juce::ModifierKeys::shiftModifier, 0)
+            || k == juce::KeyPress ('y', juce::ModifierKeys::commandModifier, 0);
+    }
+
+    bool keyPressed (const juce::KeyPress& k) override  { return ! isUndoKey (k) && ! isRedoKey (k) && juce::TextEditor::keyPressed (k); }
+};
+
+//==============================================================================
 class MainComponent  : public juce::Component,
                        public juce::DragAndDropContainer,
                        private juce::ListBoxModel,
@@ -96,6 +111,10 @@ public:
     void addToPad (int pad, const juce::Array<juce::File>&);
     void selectPad (int);
     void playPad (int);
+    void save();
+    void undo();
+    void redo();
+    bool isDirty() const;
 
     /** Runs next, after asking if the kit has unsaved changes. */
     void ifDiscardable (std::function<void()> next);
@@ -109,9 +128,9 @@ private:
     Session session;
     Look look;
 
-    juce::TextButton newButton { "NEW" }, saveButton { "SAVE" }, cardButton;
+    juce::TextButton newButton { "NEW" }, saveButton { "SAVE" }, undoButton { "UNDO" }, redoButton { "REDO" }, cardButton;
     juce::Label nameLabel { {}, "KIT" };
-    juce::TextEditor nameEditor;
+    NameEditor nameEditor;
     Browser browser { session };
     std::vector<std::unique_ptr<PadButton>> padButtons;
 
@@ -125,20 +144,43 @@ private:
     std::shared_ptr<juce::FileChooser> chooser;
     int selectedPad = 0;
     std::array<size_t, Kit::numPads> nextRound {};      // round robin while auditioning
-    bool dirty = false, cardShown = false;
+    bool cardShown = false;
+
+    /** Everything as it was after an edit. */
+    struct Step
+    {
+        Kit kit;
+        Slicer::State slicer;
+        int kitVersion = 0, kitNumber = 0;  // another version = edited, another number = another kit (NEW, opened)
+        int pad = -1;                       // the one edited
+        juce::String what, mergeKey;
+    };
+
+    static constexpr size_t maxSteps = 200, maxStepBytes = 512 * 1024 * 1024;
+    std::vector<Step> steps;
+    size_t currentStep = 0;
+    juce::uint32 lastEditTime = 0;
+    int kitVersion = 0, lastKitVersion = 0, kitNumber = 0;
+    std::map<juce::String, int> savedVersions { { juce::String(), 0 } };    // by kit file; no file = a new kit
+
     int cardCheckTicks = 0;
 
     Pad& getPad()                                   { return session.kit.pads[static_cast<size_t> (selectedPad)]; }
     void say (const juce::String&, bool isError);
-    void setDirty (bool);
-    void padChanged();                                  // edited: refresh + mark unsaved
+    void addStep (const juce::String& what, int pad, const juce::String& mergeKey);
+    void showStep (size_t, int pad);
+    void updateButtons();
+    void kitEdited (const juce::String& what, int pad = -1, const juce::String& mergeKey = {});
+    void kitReplaced (const juce::String& what);        // NEW, opened
+    void slicerEdited (const juce::String& what);
+    void padEdited (const juce::String& what, bool merge = false);      // the selected one
     void refreshPad();
     void refreshAll();
     void chooseCard();
     bool needCard();
-    void save();
     void saveNow();
     void slicesDivided (const std::vector<juce::File>&, bool toPads);
+    void instrumentMade (const std::vector<juce::File>& samples);
     void timerCallback() override;
 
     int getNumRows() override;

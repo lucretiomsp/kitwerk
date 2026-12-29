@@ -1,4 +1,5 @@
 #include "MainComponent.h"
+#include <set>
 
 namespace kw
 {
@@ -292,7 +293,7 @@ MainComponent::MainComponent (juce::PropertiesFile* s) : settings (s)
     juce::LookAndFeel::setDefaultLookAndFeel (&look);
     session.say = [this] (const juce::String& text, bool isError) { say (text, isError); };
 
-    setUp (*this, { &newButton, &saveButton, &cardButton, &removeButton, &clearButton, &sliceButton, &reverseButton });
+    setUp (*this, { &newButton, &saveButton, &undoButton, &redoButton, &cardButton, &removeButton, &clearButton, &sliceButton, &reverseButton });
 
     for (auto* c : std::initializer_list<juce::Component*> { &nameLabel, &nameEditor, &browser, &padInfo, &slotList, &volumeBox,
                                                              &panBox, &tuneBox, &slicer, &status })
@@ -308,11 +309,13 @@ MainComponent::MainComponent (juce::PropertiesFile* s) : settings (s)
 
     nameEditor.setFont (uiFont (15.0f));
     nameEditor.setInputRestrictions (24);       // what the Tonverk's display has room for
-    nameEditor.onTextChange = [this] { session.kit.name = nameEditor.getText().trim(); setDirty (true); };
+    nameEditor.onTextChange = [this] { session.kit.name = nameEditor.getText().trim(); kitEdited ("KIT NAME", -1, "NAME"); };
     nameEditor.onReturnKey = nameEditor.onEscapeKey = [this] { grabKeyboardFocus(); };
 
-    newButton.onClick  = [this] { ifDiscardable ([this] { session.kit = {}; session.kit.name = "KIT"; setDirty (false); refreshAll(); }); };
+    newButton.onClick  = [this] { ifDiscardable ([this] { session.kit = {}; session.kit.name = "KIT"; kitReplaced ("NEW KIT"); }); };
     saveButton.onClick = [this] { save(); };
+    undoButton.onClick = [this] { undo(); };
+    redoButton.onClick = [this] { redo(); };
     cardButton.onClick = [this] { chooseCard(); };
 
     browser.onOpenSample = [this] (const juce::File& f) { addToPad (selectedPad, { f }); };
@@ -323,7 +326,7 @@ MainComponent::MainComponent (juce::PropertiesFile* s) : settings (s)
     slotList.setOutlineThickness (0);
 
     removeButton.onClick = [this] { deleteKeyPressed (slotList.getSelectedRow()); };
-    clearButton.onClick  = [this] { getPad() = {}; padChanged(); };
+    clearButton.onClick  = [this] { getPad() = {}; padEdited ("CLEAR PAD"); };
     sliceButton.onClick  = [this]
     {
         if (const auto* slot = getPad().getSlot (juce::jmax (0, slotList.getSelectedRow())))
@@ -343,15 +346,18 @@ MainComponent::MainComponent (juce::PropertiesFile* s) : settings (s)
     };
     tuneBox.formatter   = [] (int v) { return (v > 0 ? "+" : "") + juce::String (v) + " st"; };
 
-    volumeBox.onValueChange = [this] (int v) { getPad().settings.volume = v; padChanged(); };
-    panBox.onValueChange    = [this] (int v) { getPad().settings.pan = v; padChanged(); };
-    tuneBox.onValueChange   = [this] (int v) { getPad().settings.tune = v; padChanged(); };
-    reverseButton.onClick   = [this] { getPad().settings.reverse = ! getPad().settings.reverse; padChanged(); };
+    volumeBox.onValueChange = [this] (int v) { getPad().settings.volume = v; padEdited ("VOL", true); };
+    panBox.onValueChange    = [this] (int v) { getPad().settings.pan = v; padEdited ("PAN", true); };
+    tuneBox.onValueChange   = [this] (int v) { getPad().settings.tune = v; padEdited ("TUNE", true); };
+    reverseButton.onClick   = [this] { getPad().settings.reverse = ! getPad().settings.reverse; padEdited ("REVERSE"); };
 
+    slicer.onEdit    = [this] (const juce::String& what) { slicerEdited (what); };
     slicer.needCard  = [this] { return needCard(); };
     slicer.onDivided = [this] (const std::vector<juce::File>& files, bool toPads) { slicesDivided (files, toPads); };
+    slicer.onInstrument = [this] (const std::vector<juce::File>& samples) { instrumentMade (samples); };
 
     session.kit.name = "KIT";
+    addStep ({}, -1, {});
     setCard (settings != nullptr ? juce::File (settings->getValue ("card")) : juce::File());
 
     const juce::File last (settings != nullptr ? settings->getValue ("folder") : juce::String());
@@ -378,17 +384,138 @@ void MainComponent::say (const juce::String& text, bool isError)
     status.setText (text);
 }
 
-void MainComponent::setDirty (bool d)
+//==============================================================================
+bool MainComponent::isDirty() const
 {
-    dirty = d;
-    saveButton.setButtonText (dirty ? "SAVE *" : "SAVE");
+    const auto it = savedVersions.find (session.kit.file.getFullPathName());
+    return it == savedVersions.end() || it->second != kitVersion;
 }
 
-void MainComponent::padChanged()
+void MainComponent::updateButtons()
 {
-    setDirty (true);
+    saveButton.setButtonText (isDirty() ? "SAVE *" : "SAVE");
+    undoButton.setEnabled (currentStep > 0);
+    redoButton.setEnabled (currentStep + 1 < steps.size());
+}
+
+void MainComponent::addStep (const juce::String& what, int pad, const juce::String& mergeKey)
+{
+    if (! steps.empty())
+        steps.resize (currentStep + 1);     // nothing left to redo
+
+    // Turning a value or typing a name is one step
+    static constexpr juce::uint32 mergeMs = 1000;
+    const auto now = juce::Time::getMillisecondCounter();
+
+    if (mergeKey.isNotEmpty() && steps.back().mergeKey == mergeKey && now - lastEditTime < mergeMs)
+        steps.pop_back();
+
+    lastEditTime = now;
+    steps.push_back ({ session.kit, slicer.getState(), kitVersion, kitNumber, pad, what, mergeKey });
+
+    // Forget the oldest ones; long samples count once however many steps they're in
+    const auto isTooBig = [this]
+    {
+        std::set<const Sample*> samples;
+        size_t bytes = 0;
+
+        for (const auto& s : steps)
+            if (const auto* sample = s.slicer.sample.get(); sample != nullptr && samples.insert (sample).second)
+                bytes += static_cast<size_t> (sample->buffer.getNumChannels()) * static_cast<size_t> (sample->buffer.getNumSamples()) * sizeof (float);
+
+        return steps.size() > maxSteps || bytes > maxStepBytes;
+    };
+
+    while (steps.size() > 2 && isTooBig())
+        steps.erase (steps.begin());
+
+    currentStep = steps.size() - 1;
+    updateButtons();
+}
+
+void MainComponent::kitEdited (const juce::String& what, int pad, const juce::String& mergeKey)
+{
+    kitVersion = ++lastKitVersion;
+    addStep (what, pad, mergeKey);
+}
+
+void MainComponent::kitReplaced (const juce::String& what)
+{
+    kitVersion = ++lastKitVersion;
+    kitNumber = kitVersion;
+    savedVersions[session.kit.file.getFullPathName()] = kitVersion;
+    addStep (what, -1, {});
+    refreshAll();
+}
+
+void MainComponent::slicerEdited (const juce::String& what)
+{
+    const auto now = slicer.getState();
+
+    if (now == steps[currentStep].slicer)
+        return;
+
+    // A double-click on empty waveform cuts, then takes the cut away: nothing happened
+    if (currentStep > 0 && what == "DELETE CUT" && steps[currentStep].what == "CUT" && now == steps[currentStep - 1].slicer)
+    {
+        steps.resize (currentStep--);
+        updateButtons();
+        return;
+    }
+
+    addStep (what, -1, {});
+}
+
+void MainComponent::padEdited (const juce::String& what, bool merge)
+{
+    const auto text = "PAD " + juce::String (selectedPad + 1) + " " + what;
+    kitEdited (text, selectedPad, merge ? text : juce::String());
     refreshPad();
 }
+
+void MainComponent::showStep (size_t index, int pad)
+{
+    currentStep = index;
+    const auto& s = steps[index];
+    session.kit = s.kit;
+    kitVersion = s.kitVersion;
+    kitNumber = s.kitNumber;
+    lastEditTime = juce::Time::getMillisecondCounter() - 60000;     // the next edit is a step of its own
+    slicer.setState (s.slicer);
+
+    if (pad >= 0)
+        selectedPad = pad;
+
+    refreshAll();
+    updateButtons();
+}
+
+void MainComponent::undo()
+{
+    if (currentStep == 0)
+    {
+        say ("NOTHING TO UNDO", false);
+        return;
+    }
+
+    const auto what = steps[currentStep].what;
+    showStep (currentStep - 1, steps[currentStep].pad);
+    say ("UNDO: " + what, false);
+}
+
+void MainComponent::redo()
+{
+    if (currentStep + 1 >= steps.size())
+    {
+        say ("NOTHING TO REDO", false);
+        return;
+    }
+
+    showStep (currentStep + 1, steps[currentStep + 1].pad);
+    say ("REDO: " + steps[currentStep].what, false);
+}
+
+//==============================================================================
 
 void MainComponent::refreshPad()
 {
@@ -469,7 +596,7 @@ void MainComponent::addToPad (int index, const juce::Array<juce::File>& files)
 
     if (added > 0)
     {
-        setDirty (true);
+        kitEdited ("PAD " + juce::String (index + 1) + " ADD " + (added == 1 ? "SAMPLE" : juce::String (added) + " SAMPLES"), index);
         playPad (index);
     }
 
@@ -494,7 +621,7 @@ void MainComponent::slicesDivided (const std::vector<juce::File>& files, bool to
                 pad.addFile (files[next++]);
 
         if (next > 0)
-            setDirty (true);
+            kitEdited ("SLICES ON PADS");
 
         text << "   " << static_cast<int> (next) << " ON EMPTY PADS";
         refreshAll();
@@ -503,6 +630,15 @@ void MainComponent::slicesDivided (const std::vector<juce::File>& files, bool to
     browser.setFolder (session.card.getSampleFolder());
     browser.select (files);
     say (text, false);
+}
+
+void MainComponent::instrumentMade (const std::vector<juce::File>& samples)
+{
+    const auto folder = samples.front().getParentDirectory();
+    browser.setFolder (folder);
+    browser.select (samples);
+    say ("INSTRUMENT " + folder.getRelativePathFrom (session.card.root) + "   " + juce::String (static_cast<int> (samples.size()))
+         + " SLICES FROM C3 UP", false);
 }
 
 //==============================================================================
@@ -556,7 +692,7 @@ bool MainComponent::needCard()
 
 void MainComponent::ifDiscardable (std::function<void()> next)
 {
-    if (! dirty)
+    if (! isDirty())
     {
         next();
         return;
@@ -576,8 +712,7 @@ void MainComponent::openKit (const juce::File& f)
         return;
     }
 
-    setDirty (false);
-    refreshAll();
+    kitReplaced ("OPEN " + f.getFileName());
     int missing = 0;
 
     for (auto& pad : session.kit.pads)
@@ -620,7 +755,17 @@ void MainComponent::saveNow()
         return;
     }
 
-    setDirty (false);
+    savedVersions[session.kit.file.getFullPathName()] = kitVersion;
+
+    // The other steps of this kit go to the same file from now on, without asking
+    for (auto& s : steps)
+        if (s.kitNumber == kitNumber && s.kit.getTarget (session.card) == session.kit.file)
+        {
+            s.kit.file = session.kit.file;
+            s.kit.fileKitName = session.kit.fileKitName;
+        }
+
+    updateButtons();
     browser.refresh();
     auto text = "SAVED " + session.kit.file.getRelativePathFrom (session.card.root);
 
@@ -651,6 +796,14 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
     if (key == juce::KeyPress ('s', juce::ModifierKeys::commandModifier, 0))
     {
         save();
+        return true;
+    }
+
+    if (NameEditor::isUndoKey (key) || NameEditor::isRedoKey (key))
+    {
+        if (! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())      // not in the middle of a drag
+            NameEditor::isUndoKey (key) ? undo() : redo();
+
         return true;
     }
 
@@ -716,7 +869,7 @@ void MainComponent::deleteKeyPressed (int row)
 
     getPad().removeSlot (row);
     slotList.deselectAllRows();
-    padChanged();
+    padEdited ("REMOVE SAMPLE");
 }
 
 //==============================================================================
@@ -739,7 +892,9 @@ void MainComponent::resized()
     top.removeFromLeft (8);
     newButton.setBounds (top.removeFromLeft (70));
     saveButton.setBounds (top.removeFromLeft (90));
-    cardButton.setBounds (top.removeFromRight (240));
+    undoButton.setBounds (top.removeFromLeft (60));
+    redoButton.setBounds (top.removeFromLeft (60));
+    cardButton.setBounds (top.removeFromRight (juce::jmin (240, top.getWidth())));
 
     status.setBounds (r.removeFromBottom (28).withTrimmedTop (2));
     browser.setBounds (r.removeFromLeft (juce::jlimit (240, 420, r.getWidth() * 3 / 10)));

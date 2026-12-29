@@ -45,7 +45,11 @@ public:
     void zoom (double factor, int anchorX = -1);
     void zoomAll();
 
+    /** Shown over the waveform while files are dragged; empty = no drag. */
+    void setDropText (const juce::String&);
+
     std::function<void()> onChange;                 // cuts or visible range
+    std::function<void (const juce::String&)> onEdit;   // cuts, by mouse: once per click or drag
 
     void paint (juce::Graphics&) override;
     void resized() override                         { peaksDirty = true; }
@@ -60,11 +64,12 @@ public:
 private:
     Session& session;
     SamplePtr sample;
-    std::vector<int> cuts;
+    std::vector<int> cuts, cutsAtMouseDown;
     std::vector<std::pair<float, float>> peaks;
     bool peaksDirty = true;
     int hoverCut = -1, dragCut = -1, playingSlice = -1, playhead = -1;
     double viewStart = 0.0, viewLength = 1.0;
+    juce::String dropText;
 
     juce::Rectangle<int> getWaveArea() const        { return getLocalBounds().reduced (2).withTrimmedTop (stripHeight); }
     double samplesPerPixel() const                  { return viewLength / juce::jmax (1, getWaveArea().getWidth()); }
@@ -80,7 +85,10 @@ private:
 };
 
 //==============================================================================
-/** SliceView + its tool bar. DIVIDE writes the slices as files. */
+/** SliceView + its tool bar. DIVIDE writes the slices as files.
+    More slices than pads: DIVIDE > PADS becomes DIVIDE > MULTI, which makes a Multi Player instrument.
+    Files dropped on the waveform are joined onto its end, each one a new slice; dropped on the bars, they replace it.
+*/
 class Slicer  : public juce::Component,
                 public juce::DragAndDropTarget,
                 public juce::FileDragAndDropTarget,
@@ -90,27 +98,53 @@ public:
     explicit Slicer (Session&);
 
     void open (const juce::File&);
+    /** Joins them onto the end, at the rate of what's there. Nothing there: they become the sample. */
+    void append (const juce::Array<juce::File>&);
     void autoSlice();
     SliceView& getView()                            { return view; }
 
+    /** For undo. The audio is shared, not copied. */
+    struct State
+    {
+        SamplePtr sample;
+        std::vector<int> cuts;
+        juce::File file;
+        int numFiles = 0;
+
+        bool operator== (const State&) const = default;
+    };
+
+    State getState() const                          { return { view.getSample(), view.getCuts(), file, numFiles }; }
+    void setState (const State&);
+    /** After every edit, with a name for it. */
+    std::function<void (const juce::String&)> onEdit;
+
     /** The files written, and whether they go to the pads too. */
     std::function<void (const std::vector<juce::File>&, bool toPads)> onDivided;
+    /** The samples of the instrument written. */
+    std::function<void (const std::vector<juce::File>&)> onInstrument;
     /** Returns false if there's no card (and asks for one). */
     std::function<bool()> needCard;
 
+    /** toPads: with more slices than pads, makes an instrument instead. */
     void divide (bool toPads);
 
     void paint (juce::Graphics&) override;
     void resized() override;
 
     bool isInterestedInDragSource (const SourceDetails&) override;
+    void itemDragMove (const SourceDetails& d) override                 { showDrop (d.localPosition.y); }
+    void itemDragExit (const SourceDetails&) override                   { view.setDropText ({}); }
     void itemDropped (const SourceDetails&) override;
     bool isInterestedInFileDrag (const juce::StringArray&) override;
+    void fileDragMove (const juce::StringArray&, int, int y) override   { showDrop (y); }
+    void fileDragExit (const juce::StringArray&) override               { view.setDropText ({}); }
     void filesDropped (const juce::StringArray&, int, int) override;
 
 private:
     Session& session;
-    juce::File file;
+    juce::File file;            // the first one: DIVIDE names the slices after it
+    int numFiles = 0;
     SliceView view;
     InfoBox info { "SLICER" };
     juce::TextButton autoButton { "AUTO" }, clearButton { "CLEAR" }, divideButton { "DIVIDE" }, padsButton { "DIVIDE > PADS" };
@@ -118,7 +152,12 @@ private:
     ValueBox countBox { "SLICES", 2, SliceView::maxCuts + 1, 8, 1, 4 };
     juce::ScrollBar scrollBar { false };
 
+    bool needsInstrument() const                    { return static_cast<int> (view.getCuts().size()) + 1 > Kit::numPads; }
     void update();
+    void edited (const juce::String& what)          { if (onEdit) onEdit (what); }
+    bool dropReplaces (int y) const                 { return view.getSample() != nullptr && ! view.getBounds().contains (view.getX(), y); }
+    void showDrop (int y);
+    void drop (const juce::Array<juce::File>&, int y);
     void scrollBarMoved (juce::ScrollBar*, double start) override   { view.setViewStart (start); }
 };
 

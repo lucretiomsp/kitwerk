@@ -85,6 +85,56 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
     check (kitwerk.getChildFile ("hits_2-2.wav").existsAsFile() && slice1.getSize() < kitwerk.getChildFile ("hits_2-1.wav").getSize(),
            "other cuts get another name, old slices stay");
 
+    // More slices than pads: a Multi Player instrument
+    const auto instruments = root.getChildFile ("User/Multi-sampled Instruments");
+    const auto cutInto = [&main] (int slices)
+    {
+        std::vector<int> wanted;
+
+        for (int i = 1; i < slices; ++i)
+            wanted.push_back (i * 48000 / slices);
+
+        main.getSlicer().getView().setCuts (wanted);
+        main.getSlicer().divide (true);
+    };
+    const int filesBefore = kitwerk.getNumberOfChildFiles (juce::File::findFiles);
+    cutInto (8);
+    check (! instruments.exists(), "8 slices still go to the pads");
+    const int filesAfter = kitwerk.getNumberOfChildFiles (juce::File::findFiles);
+    const int slotsBefore = kit.pads[7].getNumSlots();
+    cutInto (12);
+    const auto multi = instruments.getChildFile ("hits/hits.elmulti");
+    const auto multiText = multi.loadFileAsString();
+    check (filesAfter == filesBefore + 8 && kitwerk.getNumberOfChildFiles (juce::File::findFiles) == filesAfter
+           && kit.pads[7].getNumSlots() == slotsBefore, "12 slices leave the pads and Single Samples alone");
+    check (multiText.startsWith ("# ELEKTRON MULTI-SAMPLE MAPPING FORMAT\nversion = 0\nname = 'hits'\n\n[[key-zones]]\npitch = 60\nkey-center = 60.0\n\n"
+                                 "[[key-zones.velocity-layers]]\nvelocity = 0.49411765\nstrategy = 'Forward'\n\n"
+                                 "[[key-zones.velocity-layers.sample-slots]]\nsample = 'hits-000-060-c3.wav'\n\n[[key-zones]]\npitch = 61\n"),
+           "12 slices make hits/hits.elmulti from c3 up");
+    check (multiText.trim().endsWith ("sample = 'hits-000-071-h3.wav'") && multi.getParentDirectory().getNumberOfChildFiles (juce::File::findFiles) == 13,
+           "to h3, 12 samples and the mapping");
+
+    juce::StringArray multiLines;
+    multiLines.addLines (multiText);
+    int multiTotal = 0, multiWrong = 0;
+
+    for (const auto& line : multiLines)
+        if (line.startsWith ("sample = "))
+            if (const auto s = session.cache.get (multi.getSiblingFile (line.fromFirstOccurrenceOf ("'", false, false).upToLastOccurrenceOf ("'", false, false)), error))
+                for (int n = 0; n < s->buffer.getNumSamples(); ++n, ++multiTotal)
+                    multiWrong += std::abs (s->buffer.getSample (0, n) - original->buffer.getSample (0, juce::jmin (multiTotal, 47999))) > 1.0e-5f ? 1 : 0;
+
+    check (multiTotal == 48000 && multiWrong == 0, "its samples in key order are the original");
+    cutInto (12);
+    check (instruments.getNumberOfChildFiles (juce::File::findDirectories) == 1, "the same slices again add nothing");
+    cutInto (64);
+    check (instruments.getChildFile ("hits_2/hits_2-000-123-d#8.wav").existsAsFile() && multi.loadFileAsString() == multiText,
+           "64 slices fit, as hits_2: the first instrument stays");
+
+    // Back to the four hits on the pads
+    for (size_t i = 4; i < kit.pads.size(); ++i)
+        kit.pads[i] = {};
+
     // Cutting with the mouse
     auto& view = main.getSlicer().getView();
     const auto mouse = [&view] (int x, int y, int downX, int clicks, bool right, bool dragged)
@@ -121,6 +171,61 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
     view.mouseDown (mouse (x * 2, 5, x * 2, 1, false, false));
     view.mouseUp (mouse (x * 2, 5, x * 2, 1, false, false));
     check (view.getCuts() == close, "the number strip only plays");
+
+    // Dropping files: on the waveform they're added, on the bars they replace it
+    auto& slicer = main.getSlicer();
+    const int onWave = view.getBounds().getCentreY(), onBar = 5;
+    const auto broken = computer.getChildFile ("broken.wav"), tiny = computer.getChildFile ("tiny.wav"), wide = computer.getChildFile ("wide.wav");
+    broken.replaceWithText ("not audio");
+    juce::AudioBuffer<float> few (1, 10), sides (2, 4800);
+    few.clear();
+    juce::FloatVectorOperations::fill (sides.getWritePointer (0), 0.5f, 4800);
+    juce::FloatVectorOperations::fill (sides.getWritePointer (1), -0.25f, 4800);
+    const auto fewWav = makeWav (few), sidesWav = makeWav (sides);
+    tiny.replaceWithData (fewWav.getData(), fewWav.getSize());
+    wide.replaceWithData (sidesWav.getData(), sidesWav.getSize());
+
+    slicer.open (hits);
+    view.setCuts ({ 24000 });
+    check (slicer.isInterestedInFileDrag ({ hits.getFullPathName(), cd.getFullPathName() }) && ! slicer.isInterestedInFileDrag ({ "/tmp/a.txt" }),
+           "the slicer takes several audio files");
+    slicer.filesDropped ({ cd.getFullPathName(), broken.getFullPathName(), wide.getFullPathName() }, 10, onWave);
+    check (view.getLength() == 100800 && view.getCuts() == std::vector<int> { 24000, 48000, 96000 },
+           "dropped files join the end, a slice each; 44.1 kHz is converted, unreadable is skipped");
+
+    if (view.getLength() == 100800)
+    {
+        const auto joined = view.getSample(), before = session.cache.get (hits, error);
+        const auto& b = joined->buffer;
+        bool same = b.getNumChannels() == 2;
+
+        for (int n = 0; same && n < 48000; ++n)
+            same = juce::exactlyEqual (b.getSample (0, n), before->buffer.getSample (0, n))
+                && juce::exactlyEqual (b.getSample (1, n), before->buffer.getSample (0, n));
+
+        check (same, "what was there is unchanged, mono on both sides");
+        check (std::abs (b.getSample (0, 98000) - 0.5f) < 1.0e-4f && std::abs (b.getSample (1, 98000) + 0.25f) < 1.0e-4f, "stereo stays stereo");
+    }
+
+    slicer.fileDragMove ({ hits.getFullPathName() }, 10, onWave);
+    const auto dropImage = main.createComponentSnapshot (main.getLocalBounds());
+    juce::FileOutputStream dropPng (folder.getChildFile ("drop.png"));
+    juce::PNGImageFormat().writeImageToStream (dropImage, dropPng);
+
+    slicer.filesDropped ({ broken.getFullPathName() }, 10, onBar);
+    check (view.getLength() == 100800, "an unreadable file replaces nothing");
+    slicer.filesDropped ({ tiny.getFullPathName(), hits.getFullPathName() }, 10, onBar);
+    check (view.getLength() == 96 + 48000 && view.getCuts() == std::vector<int> { 96 }, "on the bar they replace it; a very short one is still a slice");
+    juce::StringArray many;
+
+    for (int n = 0; n < 70; ++n)
+        many.add (tiny.getFullPathName());
+
+    slicer.filesDropped (many, 10, onWave);
+    check (view.getCuts().size() == 63 && view.getLength() == 96 * 63 + 48000, "64 slices at most, nothing uncut at the end");
+    slicer.divide (true);
+    check (instruments.getChildFile ("tiny/tiny.elmulti").existsAsFile() && instruments.getChildFile ("tiny").getNumberOfChildFiles (juce::File::findFiles) == 65,
+           "dropped files become an instrument, a key each");
 
     // Kit: reference, copy, convert, render, round robin
     main.addToPad (4, { onCard });
@@ -198,6 +303,109 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
     foreign.replaceWithText ("version = 0\n[[key-zones]]\npitch = 40\n");
     check (Kit::load (f, foreign, session.card).isNotEmpty() && f.name == "foreign", "a kit on other notes is refused");
 
+    // Undo: one history for the pads, the name and the slicer
+    {
+        const auto source = computer.getChildFile ("gone.wav");     // hits.wav, renamed above
+        MainComponent w (nullptr);
+        w.setCard (root);
+        auto& s = w.getSlicer();
+        auto& v = s.getView();
+        auto& k = w.getSession().kit;
+        const auto key = [&w] (int modifiers) { w.keyPressed (juce::KeyPress ('z', modifiers, 0)); };
+        const int cmd = juce::ModifierKeys::commandModifier, shift = juce::ModifierKeys::shiftModifier;
+        const int middle = v.getBounds().getCentreY();
+        const auto press = [&] (int at, int to)
+        {
+            const auto now = juce::Time::getCurrentTime();
+            const auto event = [&] (int px, bool dragged)
+            {
+                return juce::MouseEvent (juce::Desktop::getInstance().getMainMouseSource(), juce::Point<int> (px, v.getHeight() / 2).toFloat(),
+                                         juce::ModifierKeys::leftButtonModifier, 1.0f, 0.0f, 0.0f, 0.0f, 0.0f, &v, &v, now,
+                                         juce::Point<int> (at, v.getHeight() / 2).toFloat(), now, 1, dragged);
+            };
+            v.mouseDown (event (at, false));
+
+            for (int px = at; px != to; px += to > at ? 1 : -1)
+                v.mouseDrag (event (px, true));
+
+            v.mouseUp (event (to, to != at));
+            return event (to, false);
+        };
+
+        w.undo();
+        check (! w.isDirty() && v.getSample() == nullptr, "undo: nothing to undo at first");
+        s.open (source);
+        press (200, 200);
+        const auto one = v.getCuts();
+        press (200, 300);
+        const auto moved = v.getCuts();
+        s.filesDropped ({ cd.getFullPathName(), wide.getFullPathName() }, 10, middle);
+        const auto joined = v.getSample();
+        const auto joinedCuts = v.getCuts();
+        check (one.size() == 1 && moved.size() == 1 && one != moved && joinedCuts.size() == 3, "(a cut, a drag, a drop)");
+        key (cmd);
+        check (v.getLength() == 48000 && v.getCuts() == moved, "undo a drop: the sample and cuts from before");
+        key (cmd);
+        check (v.getCuts() == one, "undo a drag, in one step");
+        key (cmd);
+        check (v.getCuts().empty() && v.getLength() == 48000, "undo a cut");
+        key (cmd);
+        check (v.getSample() == nullptr, "undo loading");
+        for (int i = 0; i < 4; ++i)
+            key (cmd | shift);
+        check (v.getSample() == joined && v.getCuts() == joinedCuts, "redo all of it");
+        check (! w.isDirty(), "slicing alone leaves the kit saved");
+
+        s.filesDropped ({ source.getFullPathName() }, 10, 5);
+        w.undo();
+        check (v.getSample() == joined, "undo a replace");
+        const auto event = press (400, 400);
+        v.mouseDoubleClick (event);
+        w.undo();
+        check (v.getLength() == 48000, "a double-click that changed nothing is no step");
+        w.redo();
+        s.autoSlice();
+        w.undo();
+        check (v.getCuts() == joinedCuts, "undo AUTO");
+
+        w.addToPad (2, { source });
+        w.addToPad (3, { cd, onCard });
+        w.selectPad (0);
+        w.undo();
+        check (k.pads[3].getNumSlots() == 0 && k.pads[2].getNumSlots() == 1 && v.getSample() == joined, "undo a pad, the slicer stays");
+        w.redo();
+        k.name = "UNDO KIT";
+        w.addToPad (4, { onCard });
+        const auto undoFile = root.getChildFile ("User/Drum Sets/UNDO KIT.eldrum");
+        w.save();
+        check (undoFile.existsAsFile() && ! w.isDirty(), "saved");
+        w.undo();
+        check (w.isDirty() && k.pads[4].getNumSlots() == 0, "undo past a save: unsaved");
+        w.redo();
+        check (! w.isDirty() && k.pads[4].getNumSlots() == 1, "redo to it: saved");
+        w.addToPad (5, { onCard });
+        w.undo();
+        w.addToPad (6, { onCard });
+        w.redo();
+        check (k.pads[5].getNumSlots() == 0 && k.pads[6].getNumSlots() == 1, "a new edit ends redo");
+        w.openKit (undoFile);
+        check (k.pads[6].getNumSlots() == 0 && ! w.isDirty(), "open the saved one");
+        w.undo();
+        check (k.pads[6].getNumSlots() == 1 && w.isDirty(), "undo opening: the unsaved kit is back");
+
+        for (int i = 0; i < 300; ++i)
+            v.setCuts ({ 1000 + i * 10 }), s.onEdit ("TEST");
+        int count = 0;
+        for (; count < 1000; ++count)
+        {
+            const auto was = v.getCuts();
+            w.undo();
+            if (v.getCuts() == was)
+                break;
+        }
+        check (count == 199, "200 steps are kept (" + juce::String (count) + ")");
+    }
+
     if (realKit.existsAsFile())
     {
         const auto copy = root.getChildFile ("User/Drum Sets").getChildFile (realKit.getFileName());
@@ -225,6 +433,10 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
     const auto image = main.createComponentSnapshot (main.getLocalBounds());
     juce::FileOutputStream png (folder.getChildFile ("window.png"));
     juce::PNGImageFormat().writeImageToStream (image, png);
+
+    cutInto (12);
+    juce::FileOutputStream multiPng (folder.getChildFile ("window-multi.png"));
+    juce::PNGImageFormat().writeImageToStream (main.createComponentSnapshot (main.getLocalBounds()), multiPng);
 
     std::cout << (failures == 0 ? "all passed" : juce::String (failures) + " FAILED") << std::endl;
     return failures;

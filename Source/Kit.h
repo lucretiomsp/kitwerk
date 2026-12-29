@@ -17,6 +17,7 @@ struct Card
     juce::File getUser() const                  { return root.getChildFile ("User"); }
     juce::File getSampleFolder() const          { return getUser().getChildFile ("Single Samples").getChildFile ("kitwerk"); }
     juce::File getKitFolder() const             { return getUser().getChildFile ("Drum Sets"); }
+    juce::File getInstrumentFolder() const      { return getUser().getChildFile ("Multi-sampled Instruments"); }
 
     /** A mounted volume with the Tonverk's folders; invalid if there's none. */
     static Card findMounted();
@@ -93,5 +94,12 @@ struct DivideResult
 
 /** Writes name-1.wav, name-2.wav... cuts = sorted inner cut positions in source samples. */
 DivideResult divideSample (const Sample&, const juce::String& name, const std::vector<int>& cuts, const Card&);
+
+/** The note of an instrument's first slice, c3 in Elektron's file names. The others follow in semitones. */
+static constexpr int firstSliceNote = 60;
+
+/** Writes the slices as a Multi Player instrument: User/Multi-sampled Instruments/name/name.elmulti and its samples.
+    Never overwrites: name_2... if there's another instrument of that name. The result's files are the samples. */
+DivideResult makeInstrument (const Sample&, const juce::String& name, const std::vector<int>& cuts, const Card&);
 
 } // namespace kw

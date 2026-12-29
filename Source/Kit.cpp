@@ -115,6 +115,32 @@ namespace
             if (key == "rev")   s.reverse = v != 0;
         }
     }
+
+    /** The slices as WAVs, or an error. */
+    juce::String renderSlices (const Sample& sample, const std::vector<int>& cuts, std::vector<juce::MemoryBlock>& parts)
+    {
+        std::vector<int> edges { 0 };
+        edges.insert (edges.end(), cuts.begin(), cuts.end());
+        edges.push_back (sample.buffer.getNumSamples());
+
+        for (size_t i = 0; i + 1 < edges.size(); ++i)
+        {
+            float reduction = 0.0f;
+            parts.push_back (makeWav (render (sample, {}, edges[i], edges[i + 1], reduction)));
+
+            if (parts.back().isEmpty())
+                return "CAN'T RENDER SLICE " + juce::String (static_cast<int> (i) + 1);
+        }
+
+        return {};
+    }
+
+    /** As in Elektron's file names: 060-c3, 071-h3. */
+    juce::String getNoteText (int note)
+    {
+        static constexpr const char* names[] { "c", "c#", "d", "d#", "e", "f", "f#", "g", "g#", "a", "a#", "h" };
+        return juce::String (note).paddedLeft ('0', 3) + "-" + names[note % 12] + juce::String (note / 12 - 2);
+    }
 }
 
 //==============================================================================
@@ -544,23 +570,11 @@ DivideResult divideSample (const Sample& sample, const juce::String& name, const
         return result;
     }
 
-    std::vector<int> edges { 0 };
-    edges.insert (edges.end(), cuts.begin(), cuts.end());
-    edges.push_back (sample.buffer.getNumSamples());
-
     std::vector<juce::MemoryBlock> parts;
+    result.error = renderSlices (sample, cuts, parts);
 
-    for (size_t i = 0; i + 1 < edges.size(); ++i)
-    {
-        float reduction = 0.0f;
-        parts.push_back (makeWav (render (sample, {}, edges[i], edges[i + 1], reduction)));
-
-        if (parts.back().isEmpty())
-        {
-            result.error = "CAN'T RENDER SLICE " + juce::String (static_cast<int> (i) + 1);
-            return result;
-        }
-    }
+    if (result.error.isNotEmpty())
+        return result;
 
     // One free name for the whole set: name-1.. or, if other files are in the way, name_2-1..
     const auto stem = cleanStem (name);
@@ -593,6 +607,91 @@ DivideResult divideSample (const Sample& sample, const juce::String& name, const
 
     result.files = std::move (files);
     return result;
+}
+
+DivideResult makeInstrument (const Sample& sample, const juce::String& name, const std::vector<int>& cuts, const Card& card)
+{
+    DivideResult result;
+    const auto parent = card.getInstrumentFolder();
+
+    if (! card.isValid() || ! parent.createDirectory().wasOk())
+    {
+        result.error = "CAN'T WRITE TO THE CARD";
+        return result;
+    }
+
+    if (firstSliceNote + static_cast<int> (cuts.size()) > 127)
+    {
+        result.error = "TOO MANY SLICES FOR THE KEYBOARD";
+        return result;
+    }
+
+    std::vector<juce::MemoryBlock> parts;
+    result.error = renderSlices (sample, cuts, parts);
+
+    if (result.error.isNotEmpty())
+        return result;
+
+    for (int n = 1;; ++n)
+    {
+        const auto stem = numbered (cleanStem (name), n);
+        const auto folder = parent.getChildFile (stem);
+        const auto mapping = folder.getChildFile (stem + ".elmulti");
+        std::vector<juce::File> files;
+        juce::StringArray out;
+        out.add ("# ELEKTRON MULTI-SAMPLE MAPPING FORMAT");
+        out.add ("version = 0");
+        out.add ("name = " + quote (stem));
+
+        for (size_t i = 0; i < parts.size(); ++i)
+        {
+            const int note = firstSliceNote + static_cast<int> (i);
+            files.push_back (folder.getChildFile (stem + "-000-" + getNoteText (note) + ".wav"));
+
+            // No loop-mode: plays once, like the factory's drum instruments
+            out.add ({});
+            out.add ("[[key-zones]]");
+            out.add ("pitch = " + juce::String (note));
+            out.add ("key-center = " + juce::String (note) + ".0");
+            out.add ({});
+            out.add ("[[key-zones.velocity-layers]]");
+            out.add ("velocity = " + Layer().velocity);
+            out.add ("strategy = " + quote (Layer().strategy));
+            out.add ({});
+            out.add ("[[key-zones.velocity-layers.sample-slots]]");
+            out.add ("sample = " + quote (files.back().getFileName()));
+        }
+
+        const auto text = out.joinIntoString ("\n") + "\n";
+
+        if (folder.exists())
+        {
+            bool same = mapping.existsAsFile() && mapping.loadFileAsString() == text;
+
+            for (size_t i = 0; same && i < parts.size(); ++i)
+                same = hasContent (files[i], parts[i]);
+
+            if (! same)
+                continue;       // another instrument: try the next name
+        }
+        else
+        {
+            bool ok = folder.createDirectory().wasOk();
+
+            for (size_t i = 0; ok && i < parts.size(); ++i)
+                ok = files[i].replaceWithData (parts[i].getData(), parts[i].getSize());
+
+            if (! ok || ! mapping.replaceWithText (text, false, false, "\n"))
+            {
+                folder.deleteRecursively();     // half-written (card full): this folder was not there before
+                result.error = "CAN'T WRITE " + folder.getFullPathName();
+                return result;
+            }
+        }
+
+        result.files = std::move (files);
+        return result;
+    }
 }
 
 } // namespace kw
