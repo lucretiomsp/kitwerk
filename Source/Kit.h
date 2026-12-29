@@ -42,7 +42,7 @@ struct RoundRobinType
 };
 
 /** Only 'Forward' has been seen in files from a Tonverk: the other spellings are assumed. */
-static constexpr std::array<RoundRobinType, 5> roundRobinTypes { {
+inline constexpr std::array<RoundRobinType, 5> roundRobinTypes { {
     { RoundRobin::forward,        "FORWARD",          "Forward" },
     { RoundRobin::pingPong,       "PING-PONG",        "PingPong" },
     { RoundRobin::reverse,        "REVERSE",          "Reverse" },

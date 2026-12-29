@@ -431,6 +431,20 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
         w.undo();
         check (k.pads[3].getNumSlots() == 0 && k.pads[2].getNumSlots() == 1 && v.getSample() == joined, "undo a pad, the slicer stays");
         w.redo();
+        w.selectPad (3);
+
+        for (auto* c : w.getChildren())
+            if (auto* box = dynamic_cast<juce::ComboBox*> (c))
+            {
+                box->setSelectedItemIndex (4, juce::sendNotificationSync);
+                const auto chosen = k.pads[3].getStrategy();
+                w.undo();
+                check (chosen == roundRobinTypes[4].strategy && k.pads[3].getStrategy() == "Forward" && box->getText() == "FORWARD",
+                       "choosing a round robin order, and undoing it");
+                w.selectPad (2);
+                check (! box->isEnabled(), "one sample: no order to choose");
+            }
+
         k.name = "UNDO KIT";
         w.addToPad (4, { onCard });
         const auto undoFile = root.getChildFile ("User/Drum Sets/UNDO KIT.eldrum");
@@ -486,6 +500,7 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
     main.getSlicer().autoSlice();
     kit.pads[7].settings = { -6, -20, 3, true };
     main.openKit (file);
+    kit.pads[5].setStrategy (roundRobinTypes[4].strategy);
     main.selectPad (5);
     const auto image = main.createComponentSnapshot (main.getLocalBounds());
     juce::FileOutputStream png (folder.getChildFile ("window.png"));
