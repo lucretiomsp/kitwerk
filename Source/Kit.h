@@ -1,0 +1,97 @@
+#pragma once
+
+#include "Audio.h"
+#include <vector>
+
+namespace kw
+{
+
+//==============================================================================
+/** The Tonverk's SD card, or a local folder laid out like it. */
+struct Card
+{
+    juce::File root;
+
+    bool isValid() const                        { return root != juce::File() && root.isDirectory(); }
+    bool contains (const juce::File& f) const   { return isValid() && f.isAChildOf (root); }
+    juce::File getUser() const                  { return root.getChildFile ("User"); }
+    juce::File getSampleFolder() const          { return getUser().getChildFile ("Single Samples").getChildFile ("kitwerk"); }
+    juce::File getKitFolder() const             { return getUser().getChildFile ("Drum Sets"); }
+
+    /** A mounted volume with the Tonverk's folders; invalid if there's none. */
+    static Card findMounted();
+};
+
+//==============================================================================
+struct Slot
+{
+    juce::File file;            // what the user picked (the original, not the rendered copy)
+    juce::String rawPath;       // as written in the kit it came from
+    juce::StringArray extra;    // other keys (trim, loop...), kept as they are
+};
+
+struct Layer
+{
+    juce::String velocity { "0.49411765" }, strategy { "Forward" };
+    juce::StringArray extra;
+    std::vector<Slot> slots;    // more than one = round robin
+};
+
+struct Pad
+{
+    juce::String keyCenter;
+    juce::StringArray extra;
+    PadSettings settings;
+    std::vector<Layer> layers;
+
+    int getNumSlots() const;
+    Slot* getSlot (int flatIndex);              // over all layers
+    void addFile (const juce::File&);           // to the first layer
+    void removeSlot (int flatIndex);
+};
+
+/** One .eldrum: eight pads on the Subtracks machine's fixed notes. */
+struct Kit
+{
+    static constexpr int numPads = 8;
+    static constexpr std::array<int, numPads> notes { 60, 62, 64, 65, 67, 69, 71, 72 };
+
+    juce::String name;
+    juce::StringArray extra;
+    std::array<Pad, numPads> pads;
+
+    juce::File file;            // where it was loaded from / saved to
+    juce::String fileKitName;   // its name at that point
+
+    /** Where SAVE would put it. */
+    juce::File getTarget (const Card&) const;
+
+    /** Error text, or empty. The kit is only changed on success. */
+    static juce::String load (Kit&, const juce::File&, const Card&);
+
+    struct SaveResult
+    {
+        juce::String error;
+        juce::StringArray messages;
+        int stored = 0, rendered = 0;
+    };
+
+    /** Brings the samples onto the card, then writes the .eldrum. */
+    SaveResult save (const Card&, SampleCache&);
+};
+
+//==============================================================================
+/** Copies / writes into folder as name.wav, name_2.wav...: never overwrites, reuses an identical file. */
+juce::File storeFile (const juce::File& folder, const juce::File& source);
+juce::File storeData (const juce::File& folder, const juce::String& stem, const juce::MemoryBlock&);
+
+struct DivideResult
+{
+    std::vector<juce::File> files;
+    juce::String error;
+};
+
+/** Writes name-1.wav, name-2.wav... cuts = sorted inner cut positions in source samples. */
+DivideResult divideSample (const Sample&, const juce::String& name, const std::vector<int>& cuts, const Card&);
+
+} // namespace kw

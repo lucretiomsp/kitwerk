@@ -1,0 +1,94 @@
+# ELEKTRON DRUM SET MAPPING FORMAT
+version = 0
+name = 'New'
+
+[[key-zones]]
+pitch = 60
+key-center = 60.0
+
+[[key-zones.velocity-layers]]
+velocity = 1.0
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = '../Single Samples/Drums/Legowelt Drumnibus Samplepack/Bassdrums/BD Drumaxia wav.wav'
+
+[[key-zones]]
+pitch = 62
+key-center = 62.0
+
+[[key-zones.velocity-layers]]
+velocity = 1.0
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = '../Single Samples/Drums/Legowelt Drumnibus Samplepack/Snaredrums/SD_Drumaxia.wav'
+
+[[key-zones]]
+pitch = 64
+key-center = 64.0
+
+[[key-zones.velocity-layers]]
+velocity = 1.0
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = '../Single Samples/Drums/Legowelt Drumnibus Samplepack/Percussion/CLAVE_Simple.wav'
+
+[[key-zones]]
+pitch = 65
+key-center = 65.0
+
+[[key-zones.velocity-layers]]
+velocity = 1.0
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = '../Single Samples/Drums/Legowelt Drumnibus Samplepack/Percussion/LAZ_Blip2.wav'
+
+[[key-zones]]
+pitch = 67
+key-center = 67.0
+
+[[key-zones.velocity-layers]]
+velocity = 1.0
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = '../Single Samples/Drums/Legowelt Drumnibus Samplepack/Percussion/SNAP_Juxtapos.wav'
+
+[[key-zones]]
+pitch = 69
+key-center = 69.0
+
+[[key-zones.velocity-layers]]
+velocity = 1.0
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = '../Single Samples/Drums/Legowelt Drumnibus Samplepack/Hihats/CH_Juxtapos.wav'
+
+[[key-zones]]
+pitch = 71
+key-center = 71.0
+
+[[key-zones.velocity-layers]]
+velocity = 1.0
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = '../Single Samples/Drums/divine909/909 OH Original.wav'
+
+[[key-zones]]
+pitch = 72
+key-center = 72.0
+
+[[key-zones.velocity-layers]]
+velocity = 0.54901963
+strategy = 'Forward'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = '../Single Samples/Drums/divine909/909 CY Ridden.wav'
+
+[[key-zones.velocity-layers.sample-slots]]
+sample = '../Single Samples/Drums/divine909/909 CY HiRide.wav'
