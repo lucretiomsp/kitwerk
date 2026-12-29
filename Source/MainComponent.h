@@ -138,12 +138,16 @@ private:
     juce::ListBox slotList { {}, this };
     juce::TextButton removeButton { "REMOVE" }, clearButton { "CLEAR PAD" }, sliceButton { "SLICE" }, reverseButton { "REVERSE" };
     ValueBox volumeBox { "VOL", -48, 12, 0, 1, 6 }, panBox { "PAN", -64, 63, 0, 1, 8 }, tuneBox { "TUNE", -24, 24, 0, 1, 12 };
+    juce::ComboBox roundRobinBox;
     Slicer slicer { session };
     InfoBox status { "STATUS" };
 
     std::shared_ptr<juce::FileChooser> chooser;
     int selectedPad = 0;
-    std::array<size_t, Kit::numPads> nextRound {};      // round robin while auditioning
+
+    struct Round { int count = 0, last = -1; };
+    std::array<Round, Kit::numPads> rounds {};          // round robin while auditioning
+    juce::Random random;
     bool cardShown = false;
 
     /** Everything as it was after an edit. */

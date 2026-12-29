@@ -303,8 +303,65 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
     foreign.replaceWithText ("version = 0\n[[key-zones]]\npitch = 40\n");
     check (Kit::load (f, foreign, session.card).isNotEmpty() && f.name == "foreign", "a kit on other notes is refused");
 
+    // Round robin orders
+    {
+        juce::Random random (1);
+        const auto play = [&random] (RoundRobin mode, int slots, int times)
+        {
+            std::vector<int> played;
+
+            for (int i = 0, last = -1; i < times; ++i)
+                played.push_back (last = getRoundRobinSlot (mode, slots, i, last, random));
+
+            return played;
+        };
+        using Order = std::vector<int>;
+        check (play (RoundRobin::forward, 3, 7) == Order { 0, 1, 2, 0, 1, 2, 0 }, "forward: first to last, looping");
+        check (play (RoundRobin::pingPong, 3, 7) == Order { 0, 1, 2, 1, 0, 1, 2 }, "ping-pong: up, then back down");
+        check (play (RoundRobin::reverse, 3, 7) == Order { 2, 1, 0, 2, 1, 0, 2 }, "reverse: last to first, looping");
+        const auto count = [] (const Order& o)
+        {
+            int repeats = 0;
+
+            for (size_t i = 1; i < o.size(); ++i)
+                repeats += o[i] == o[i - 1] ? 1 : 0;
+
+            return std::pair { repeats, std::set<int> (o.begin(), o.end()) };
+        };
+        const auto any = count (play (RoundRobin::random, 3, 300)), noRepeat = count (play (RoundRobin::randomNoRepeat, 3, 300));
+        const std::set<int> all { 0, 1, 2 };
+        check (any.first > 0 && any.second == all && noRepeat.first == 0 && noRepeat.second == all, "random repeats, random no repeat doesn't");
+        bool single = true;
+
+        for (const auto& t : roundRobinTypes)
+            single = single && play (t.mode, 1, 3) == Order { 0, 0, 0 };
+
+        check (single, "one sample plays in any order");
+
+        Kit k;
+        k.name = "ROUND ROBIN";
+        bool kept = true;
+
+        for (const auto& t : roundRobinTypes)
+        {
+            k.pads[0] = {};
+            k.pads[0].addFile (onCard);
+            k.pads[0].addFile (cd);
+            k.pads[0].setStrategy (t.strategy);
+            const auto kitSaved = k.save (session.card, session.cache);
+            Kit back;
+            kept = kept && kitSaved.error.isEmpty() && Kit::load (back, k.file, session.card).isEmpty()
+                    && back.pads[0].hasRoundRobin() && findRoundRobin (back.pads[0].getStrategy()) == &t;
+        }
+
+        check (kept, "each order is saved and comes back");
+        check (findRoundRobin ("ping-pong") == &roundRobinTypes[1] && findRoundRobin ("Sideways") == nullptr, "other spellings are read, unknown ones aren't guessed");
+    }
+
     // Undo: one history for the pads, the name and the slicer
     {
+        auto& look = juce::LookAndFeel::getDefaultLookAndFeel();
+        const juce::ScopeGuard restoreLook { [&look] { juce::LookAndFeel::setDefaultLookAndFeel (&look); } };     // closing w resets it
         const auto source = computer.getChildFile ("gone.wav");     // hits.wav, renamed above
         MainComponent w (nullptr);
         w.setCard (root);

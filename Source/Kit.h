@@ -31,6 +31,31 @@ struct Slot
     juce::StringArray extra;    // other keys (trim, loop...), kept as they are
 };
 
+/** The order in which the samples of a layer play, as on the Tonverk. */
+enum class RoundRobin { forward, pingPong, reverse, random, randomNoRepeat };
+
+struct RoundRobinType
+{
+    RoundRobin mode;
+    const char* label;
+    const char* strategy;       // in the kit file
+};
+
+/** Only 'Forward' has been seen in files from a Tonverk: the other spellings are assumed. */
+static constexpr std::array<RoundRobinType, 5> roundRobinTypes { {
+    { RoundRobin::forward,        "FORWARD",          "Forward" },
+    { RoundRobin::pingPong,       "PING-PONG",        "PingPong" },
+    { RoundRobin::reverse,        "REVERSE",          "Reverse" },
+    { RoundRobin::random,         "RANDOM",           "Random" },
+    { RoundRobin::randomNoRepeat, "RANDOM NO REPEAT", "RandomNoRepeat" }
+} };
+
+/** The type a kit file's strategy means, however its words are joined; null if it's none of them. */
+const RoundRobinType* findRoundRobin (const juce::String& strategy);
+
+/** The sample to play: count = how many have played before, last = the previous one (-1 = none). */
+int getRoundRobinSlot (RoundRobin, int numSlots, int count, int last, juce::Random&);
+
 struct Layer
 {
     juce::String velocity { "0.49411765" }, strategy { "Forward" };
@@ -49,6 +74,9 @@ struct Pad
     Slot* getSlot (int flatIndex);              // over all layers
     void addFile (const juce::File&);           // to the first layer
     void removeSlot (int flatIndex);
+    bool hasRoundRobin() const;                 // a layer with more than one sample
+    juce::String getStrategy() const;           // of the first such layer
+    void setStrategy (const juce::String&);     // of all layers
 };
 
 /** One .eldrum: eight pads on the Subtracks machine's fixed notes. */

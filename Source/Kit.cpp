@@ -165,6 +165,43 @@ Card Card::findMounted()
 }
 
 //==============================================================================
+const RoundRobinType* findRoundRobin (const juce::String& strategy)
+{
+    const auto simplify = [] (const juce::String& s) { return s.toLowerCase().removeCharacters (" -_"); };
+
+    for (const auto& t : roundRobinTypes)
+        if (simplify (t.strategy) == simplify (strategy))
+            return &t;
+
+    return nullptr;
+}
+
+int getRoundRobinSlot (RoundRobin mode, int numSlots, int count, int last, juce::Random& random)
+{
+    if (numSlots < 2)
+        return 0;
+
+    switch (mode)
+    {
+        case RoundRobin::forward:   break;
+        case RoundRobin::reverse:   return numSlots - 1 - count % numSlots;
+        case RoundRobin::random:    return random.nextInt (numSlots);
+
+        case RoundRobin::pingPong:
+        {
+            const int period = 2 * (numSlots - 1), n = count % period;     // the ends play once: 1 2 3 2 1 2..
+            return juce::jmin (n, period - n);
+        }
+
+        case RoundRobin::randomNoRepeat:
+            return juce::isPositiveAndBelow (last, numSlots) ? (last + 1 + random.nextInt (numSlots - 1)) % numSlots
+                                                             : random.nextInt (numSlots);
+    }
+
+    return count % numSlots;
+}
+
+//==============================================================================
 int Pad::getNumSlots() const
 {
     int n = 0;
@@ -214,6 +251,26 @@ void Pad::removeSlot (int index)
 
         index -= static_cast<int> (slots.size());
     }
+}
+
+bool Pad::hasRoundRobin() const
+{
+    return std::any_of (layers.begin(), layers.end(), [] (const Layer& l) { return l.slots.size() > 1; });
+}
+
+juce::String Pad::getStrategy() const
+{
+    for (const auto& l : layers)
+        if (l.slots.size() > 1)
+            return l.strategy;
+
+    return layers.empty() ? Layer().strategy : layers.front().strategy;
+}
+
+void Pad::setStrategy (const juce::String& strategy)
+{
+    for (auto& l : layers)
+        l.strategy = strategy;
 }
 
 //==============================================================================

@@ -296,7 +296,7 @@ MainComponent::MainComponent (juce::PropertiesFile* s) : settings (s)
     setUp (*this, { &newButton, &saveButton, &undoButton, &redoButton, &cardButton, &removeButton, &clearButton, &sliceButton, &reverseButton });
 
     for (auto* c : std::initializer_list<juce::Component*> { &nameLabel, &nameEditor, &browser, &padInfo, &slotList, &volumeBox,
-                                                             &panBox, &tuneBox, &slicer, &status })
+                                                             &panBox, &tuneBox, &roundRobinBox, &slicer, &status })
         addAndMakeVisible (c);
 
     for (int i = 0; i < Kit::numPads; ++i)
@@ -350,6 +350,24 @@ MainComponent::MainComponent (juce::PropertiesFile* s) : settings (s)
     panBox.onValueChange    = [this] (int v) { getPad().settings.pan = v; padEdited ("PAN", true); };
     tuneBox.onValueChange   = [this] (int v) { getPad().settings.tune = v; padEdited ("TUNE", true); };
     reverseButton.onClick   = [this] { getPad().settings.reverse = ! getPad().settings.reverse; padEdited ("REVERSE"); };
+
+    for (const auto& t : roundRobinTypes)
+        roundRobinBox.addItem (t.label, static_cast<int> (t.mode) + 1);
+
+    roundRobinBox.setTooltip ("The order in which the samples of this pad play");
+    roundRobinBox.setWantsKeyboardFocus (false);
+    roundRobinBox.setMouseClickGrabsKeyboardFocus (false);
+    roundRobinBox.onChange = [this]
+    {
+        const int i = roundRobinBox.getSelectedItemIndex();
+
+        if (i < 0)
+            return;
+
+        getPad().setStrategy (roundRobinTypes[static_cast<size_t> (i)].strategy);
+        rounds[static_cast<size_t> (selectedPad)] = {};
+        padEdited ("ROUND ROBIN");
+    };
 
     slicer.onEdit    = [this] (const juce::String& what) { slicerEdited (what); };
     slicer.needCard  = [this] { return needCard(); };
@@ -522,11 +540,18 @@ void MainComponent::refreshPad()
     const auto& pad = getPad();
     const auto n = pad.getNumSlots();
     padInfo.setText (juce::String (selectedPad + 1) + "   " + juce::String (n) + (n == 1 ? " SAMPLE" : " SAMPLES")
-                     + (n > 1 && pad.layers.size() == 1 ? "   ROUND ROBIN" : ""));
+                     + (pad.hasRoundRobin() ? "   ROUND ROBIN" : ""));
     volumeBox.setValue (pad.settings.volume, juce::dontSendNotification);
     panBox.setValue (pad.settings.pan, juce::dontSendNotification);
     tuneBox.setValue (pad.settings.tune, juce::dontSendNotification);
     reverseButton.setToggleState (pad.settings.reverse, juce::dontSendNotification);
+
+    if (const auto* type = findRoundRobin (pad.getStrategy()))
+        roundRobinBox.setSelectedId (static_cast<int> (type->mode) + 1, juce::dontSendNotification);
+    else
+        roundRobinBox.setText (pad.getStrategy(), juce::dontSendNotification);      // one we don't know, kept as it is
+
+    roundRobinBox.setEnabled (pad.hasRoundRobin());
     slotList.updateContent();
     slotList.repaint();
     padButtons[static_cast<size_t> (selectedPad)]->repaint();
@@ -535,7 +560,7 @@ void MainComponent::refreshPad()
 void MainComponent::refreshAll()
 {
     nameEditor.setText (session.kit.name, false);
-    nextRound = {};
+    rounds = {};
 
     for (auto& b : padButtons)
         b->repaint();
@@ -562,16 +587,20 @@ void MainComponent::playPad (int index)
     if (pad.layers.empty())
         return;
 
-    // Like the Tonverk: one sample after the other. With velocity layers, the loudest one is heard.
+    // Like the Tonverk, in the pad's round robin order. With velocity layers, the loudest one is heard.
     const auto velocity = [] (const Layer& l) { return l.velocity.getDoubleValue(); };
     const auto& layer = *std::max_element (pad.layers.begin(), pad.layers.end(),
                                            [&] (const Layer& a, const Layer& b) { return velocity (a) < velocity (b); });
     if (layer.slots.empty())
         return;
 
+    const auto* type = findRoundRobin (layer.strategy);
+    auto& round = rounds[i];
+    round.last = getRoundRobinSlot (type != nullptr ? type->mode : RoundRobin::forward, static_cast<int> (layer.slots.size()),
+                                    round.count++, round.last, random);
     juce::String error;
 
-    if (auto s = session.cache.get (layer.slots[nextRound[i]++ % layer.slots.size()].file, error))
+    if (auto s = session.cache.get (layer.slots[static_cast<size_t> (round.last)].file, error))
         session.player.play (index, std::move (s), pad.settings);
     else
         say (error, true);
@@ -917,9 +946,10 @@ void MainComponent::resized()
     tuneBox.setBounds (controls.removeFromTop (28));
     reverseButton.setBounds (controls.removeFromTop (28));
     auto buttons = panel.removeFromBottom (28);
-    removeButton.setBounds (buttons.removeFromLeft (90));
-    clearButton.setBounds (buttons.removeFromLeft (110));
-    sliceButton.setBounds (buttons.removeFromLeft (80));
+    removeButton.setBounds (buttons.removeFromLeft (80));
+    clearButton.setBounds (buttons.removeFromLeft (100));
+    sliceButton.setBounds (buttons.removeFromLeft (64));
+    roundRobinBox.setBounds (buttons.removeFromRight (juce::jmin (190, buttons.getWidth())));
     slotList.setBounds (panel.reduced (2));
 
     r.removeFromTop (4);

@@ -21,7 +21,8 @@ Test (needs a new, empty folder): `Kitwerk --selftest <folder> [kit.eldrum]`
 
 - **Card**: found by itself when the Tonverk is in USB disk mode. Or click the card button and choose a folder.
 - **Browser**: click = hear, double-click = put on the selected pad / open the kit, drag to a pad or the slicer.
-- **Pads**: click or keys 1-8. More than one sample on a pad = round robin.
+- **Pads**: click or keys 1-8. More than one sample on a pad = round robin,
+  in the order chosen below the list: FORWARD, PING-PONG, REVERSE, RANDOM or RANDOM NO REPEAT.
 - **Slicer**: click = cut, drag = move, right-click or double-click a cut = delete, hold a slice number = hear it.
   Drop files on the waveform = add them to the end, each one a new slice. On the bars above or below it = replace.
   DIVIDE writes `name-1.wav`, `name-2.wav`... DIVIDE > PADS also fills the empty pads.
