@@ -37,8 +37,10 @@ To publish them as a GitHub release, tag the version that is in `CMakeLists.txt`
   Click a slice = select it, PLAY or the space bar = hear it (or the whole sample), again = stop. The SLICE arrows select and play one after the other; ALL = the whole sample.
   Holding a slice number plays it too.
   Drop files on the waveform = add them at END, each one a new slice. On the bars above or below it = replace.
+  REMOVE empties the slicer; the files stay.
   DIVIDE writes `name-1.wav`, `name-2.wav`... DIVIDE > PADS also fills the empty pads.
   With more than 8 slices it becomes DIVIDE > MULTI: an instrument named after the sample, one slice per key from C3 (note 60) up.
+- **Multi**: the tab next to PADS lists the instrument just made, each note with its sample. Click a row or use the up / down keys = hear it.
 - **Undo**: Cmd+Z, redo Cmd+Shift+Z (Windows: Ctrl), or the buttons: pads, settings, name, cuts, dropped files. Files already written to the card stay there.
 
 ## What goes on the card

@@ -542,7 +542,7 @@ void SliceView::paint (juce::Graphics& g)
 //==============================================================================
 Slicer::Slicer (Session& s) : session (s), view (s)
 {
-    for (auto* b : { &autoButton, &clearButton, &divideButton, &padsButton, &zoomOut, &zoomIn, &zoomFull, &playButton })
+    for (auto* b : { &autoButton, &clearButton, &divideButton, &padsButton, &zoomOut, &zoomIn, &zoomFull, &playButton, &removeButton })
     {
         b->setWantsKeyboardFocus (false);
         b->setMouseClickGrabsKeyboardFocus (false);
@@ -565,6 +565,7 @@ Slicer::Slicer (Session& s) : session (s), view (s)
     zoomIn.onClick       = [this] { view.zoom (0.5); };
     zoomFull.onClick     = [this] { view.zoomAll(); };
     playButton.onClick   = [this] { playOrStop(); };
+    removeButton.onClick = [this] { removeSample(); };
     sliceBox.formatter   = [] (int v) { return v == 0 ? juce::String ("ALL") : juce::String (v); };
     sliceBox.onValueChange = [this] (int v) { view.selectSlice (v - 1); view.playSelected(); };
     view.onChange        = [this] { update(); };
@@ -702,6 +703,18 @@ void Slicer::autoSlice()
     }
 }
 
+void Slicer::removeSample()
+{
+    if (view.getSample() == nullptr)
+        return;
+
+    const auto name = file.getFileName();
+    file = juce::File();
+    numFiles = 0;
+    view.setSample ({});
+    edited ("REMOVE " + name);
+}
+
 void Slicer::divide (bool toPads)
 {
     const auto s = view.getSample();
@@ -738,7 +751,7 @@ void Slicer::update()
                              + juce::String (n + 1) + (n == 0 ? " SLICE" : " SLICES")
                          : juce::String());
 
-    for (auto* b : { &autoButton, &clearButton, &divideButton, &padsButton, &zoomOut, &zoomIn, &zoomFull, &playButton })
+    for (auto* b : { &autoButton, &clearButton, &divideButton, &padsButton, &zoomOut, &zoomIn, &zoomFull, &playButton, &removeButton })
         b->setEnabled (loaded);
 
     playButton.setButtonText (view.isPlaying() ? "STOP" : "PLAY");
@@ -763,6 +776,7 @@ void Slicer::resized()
 {
     auto r = getLocalBounds();
     auto top = r.removeFromTop (26);
+    removeButton.setBounds (top.removeFromRight (80));
     info.setBounds (top);
 
     auto bar = r.removeFromBottom (28).withTrimmedTop (2);

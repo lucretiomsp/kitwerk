@@ -144,6 +144,12 @@ namespace
 }
 
 //==============================================================================
+juce::String getNoteName (int note)
+{
+    return juce::MidiMessage::getMidiNoteName (note, true, true, 3);
+}
+
+//==============================================================================
 Card Card::findMounted()
 {
     juce::Array<juce::File> volumes;

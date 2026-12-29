@@ -88,6 +88,38 @@ private:
 };
 
 //==============================================================================
+/** The MULTI tab: the instrument DIVIDE > MULTI made last, a row for each note and its sample.
+    Click a row, or up / down keys: hear it.
+*/
+class InstrumentView  : public juce::Component,
+                        private juce::ListBoxModel
+{
+public:
+    explicit InstrumentView (Session&);
+
+    /** One sample per key, from firstSliceNote up. */
+    void setSamples (const std::vector<juce::File>&);
+    const std::vector<juce::File>& getSamples() const   { return samples; }
+
+    void paint (juce::Graphics&) override;
+    void paintOverChildren (juce::Graphics&) override;
+    void resized() override;
+
+private:
+    Session& session;
+    std::vector<juce::File> samples;
+    InfoBox info { "MULTI" };
+    juce::ListBox list { {}, this };
+
+    void hear (int row);
+
+    int getNumRows() override                       { return static_cast<int> (samples.size()); }
+    void paintListBoxItem (int, juce::Graphics&, int, int, bool) override;
+    void listBoxItemClicked (int row, const juce::MouseEvent&) override     { hear (row); }
+    void selectedRowsChanged (int row) override;
+};
+
+//==============================================================================
 /** Leaves undo / redo to the window, which has one history for everything. */
 class NameEditor  : public juce::TextEditor
 {
@@ -142,6 +174,8 @@ private:
     juce::Label nameLabel { {}, "KIT" };
     NameEditor nameEditor;
     Browser browser { session };
+    juce::TextButton padsTab { "PADS" }, multiTab { "MULTI" };     // what's above the slicer
+    InstrumentView instrument { session };
     std::vector<std::unique_ptr<PadButton>> padButtons;
 
     InfoBox padInfo { "PAD" };
@@ -189,6 +223,7 @@ private:
     void kitReplaced (const juce::String& what);        // NEW, opened
     void slicerEdited (const juce::String& what);
     void padEdited (const juce::String& what, bool merge = false);      // the selected one
+    void showMulti (bool);                              // or the pads
     void refreshPad();
     void refreshAll();
     void chooseCard();

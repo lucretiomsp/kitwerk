@@ -123,6 +123,8 @@ public:
     /** Joins them on at END (what's after it is dropped), at the rate of what's there. Nothing there: they become the sample. */
     void append (const juce::Array<juce::File>&);
     void autoSlice();
+    /** Empties the slicer; the file stays. */
+    void removeSample();
     /** The selected slice, or the whole sample. */
     void playOrStop()                               { view.isPlaying() ? view.stopPlaying() : view.playSelected(); }
     SliceView& getView()                            { return view; }
@@ -173,7 +175,7 @@ private:
     SliceView view;
     InfoBox info { "SLICER" };
     juce::TextButton autoButton { "AUTO" }, clearButton { "CLEAR" }, divideButton { "DIVIDE" }, padsButton { "DIVIDE > PADS" };
-    juce::TextButton zoomOut { "-" }, zoomIn { "+" }, zoomFull { "ALL" }, playButton { "PLAY" };
+    juce::TextButton zoomOut { "-" }, zoomIn { "+" }, zoomFull { "ALL" }, playButton { "PLAY" }, removeButton { "REMOVE" };
     ValueBox countBox { "SLICES", 2, SliceView::maxCuts + 1, 8, 1, 4 };
     ValueBox sliceBox { "SLICE", 0, 1, 0, 1, 4 };      // 0 = the whole sample
     juce::Rectangle<int> hintArea;

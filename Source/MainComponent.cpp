@@ -308,12 +308,96 @@ void PadButton::filesDropped (const juce::StringArray& paths, int, int)
 }
 
 //==============================================================================
+InstrumentView::InstrumentView (Session& s) : session (s)
+{
+    addAndMakeVisible (info);
+    addAndMakeVisible (list);
+    info.setHint ("CLICK = HEAR");
+    list.setRowHeight (18);
+    list.setOutlineThickness (0);
+}
+
+void InstrumentView::setSamples (const std::vector<juce::File>& files)
+{
+    samples = files;
+    const int n = getNumRows();
+    info.setText (n == 0 ? juce::String()
+                         : samples.front().getParentDirectory().getFileName() + "   " + juce::String (n) + (n == 1 ? " SAMPLE   " : " SAMPLES   ")
+                               + getNoteName (firstSliceNote) + " .. " + getNoteName (firstSliceNote + n - 1));
+    list.deselectAllRows();
+    list.updateContent();
+    list.scrollToEnsureRowIsOnscreen (0);
+    repaint();
+}
+
+void InstrumentView::hear (int row)
+{
+    if (! juce::isPositiveAndBelow (row, getNumRows()))
+        return;
+
+    juce::String error;
+
+    if (auto s = session.cache.get (samples[static_cast<size_t> (row)], error))
+        session.player.play (Player::previewVoice, std::move (s));
+    else
+        session.say (error, true);
+}
+
+void InstrumentView::selectedRowsChanged (int row)
+{
+    // Up / down keys; clicks are handled by listBoxItemClicked
+    if (! juce::ModifierKeys::currentModifiers.isAnyMouseButtonDown())
+        hear (row);
+}
+
+void InstrumentView::paintListBoxItem (int row, juce::Graphics& g, int width, int height, bool selected)
+{
+    if (! juce::isPositiveAndBelow (row, getNumRows()))
+        return;
+
+    const auto& f = samples[static_cast<size_t> (row)];
+    const int note = firstSliceNote + row;
+    const bool there = f.existsAsFile();
+    drawRow (g, width, height, selected);
+    g.setColour (Palette::accent);
+    g.drawText (getNoteName (note), 6, 0, 40, height, juce::Justification::centredLeft, false);
+    g.setColour (Palette::folderText);
+    g.drawText (juce::String (note), 46, 0, 40, height, juce::Justification::centredLeft, false);
+    g.setColour (there ? Palette::valueText : Palette::error);
+    g.drawText (f.getFileName() + (there ? "" : "   NOT FOUND"), 86, 0, width - 88, height, juce::Justification::centredLeft, true);
+}
+
+void InstrumentView::paint (juce::Graphics& g)
+{
+    drawAmigaBevel (g, list.getBounds().expanded (2), true);
+}
+
+void InstrumentView::paintOverChildren (juce::Graphics& g)
+{
+    if (! samples.empty())
+        return;
+
+    g.setColour (Palette::dimText);
+    g.setFont (uiFont (14.0f));
+    g.drawText ("CUT MORE THAN " + juce::String (Kit::numPads) + " SLICES, THEN DIVIDE > MULTI", list.getBounds(), juce::Justification::centred);
+}
+
+void InstrumentView::resized()
+{
+    auto r = getLocalBounds();
+    info.setBounds (r.removeFromTop (26));
+    list.setBounds (r.reduced (2));
+}
+
+//==============================================================================
 MainComponent::MainComponent (juce::PropertiesFile* s) : settings (s)
 {
     juce::LookAndFeel::setDefaultLookAndFeel (&look);
     session.say = [this] (const juce::String& text, bool isError) { say (text, isError); };
 
-    setUp (*this, { &newButton, &saveButton, &undoButton, &redoButton, &cardButton, &removeButton, &clearButton, &sliceButton, &reverseButton });
+    setUp (*this, { &newButton, &saveButton, &undoButton, &redoButton, &cardButton, &removeButton, &clearButton, &sliceButton, &reverseButton,
+                     &padsTab, &multiTab });
+    addChildComponent (instrument);
 
     for (auto* c : std::initializer_list<juce::Component*> { &nameLabel, &nameEditor, &browser, &padInfo, &slotList, &volumeBox,
                                                              &panBox, &tuneBox, &roundRobinBox, &slicer, &status })
@@ -326,6 +410,9 @@ MainComponent::MainComponent (juce::PropertiesFile* s) : settings (s)
         b.onFiles = [this, i] (const juce::Array<juce::File>& files) { addToPad (i, files); };
         addAndMakeVisible (b);
     }
+
+    padsTab.onClick  = [this] { showMulti (false); };
+    multiTab.onClick = [this] { showMulti (true); };
 
     nameEditor.setFont (uiFont (15.0f));
     nameEditor.setInputRestrictions (24);       // what the Tonverk's display has room for
@@ -404,6 +491,7 @@ MainComponent::MainComponent (juce::PropertiesFile* s) : settings (s)
                                                  : juce::File::getSpecialLocation (juce::File::userHomeDirectory));
     setWantsKeyboardFocus (true);
     refreshAll();
+    showMulti (false);
     setSize (1100, 720);
     startTimerHz (20);
 }
@@ -485,6 +573,7 @@ void MainComponent::kitReplaced (const juce::String& what)
     savedVersions[session.kit.file.getFullPathName()] = kitVersion;
     addStep (what, -1, {});
     refreshAll();
+    showMulti (false);
 }
 
 void MainComponent::slicerEdited (const juce::String& what)
@@ -509,6 +598,10 @@ void MainComponent::showStep (size_t index, int pad)
     currentStep = index;
     const auto& s = steps[index];
     session.kit = s.kit;
+
+    if (kitVersion != s.kitVersion)     // else only the slicer changes
+        showMulti (false);
+
     kitVersion = s.kitVersion;
     kitNumber = s.kitNumber;
     lastEditTime = juce::Time::getMillisecondCounter() - 60000;     // the next edit is a step of its own
@@ -547,6 +640,21 @@ void MainComponent::redo()
 }
 
 //==============================================================================
+void MainComponent::showMulti (bool multi)
+{
+    padsTab.setToggleState (! multi, juce::dontSendNotification);
+    multiTab.setToggleState (multi, juce::dontSendNotification);
+    instrument.setVisible (multi);
+
+    for (auto& b : padButtons)
+        b->setVisible (! multi);
+
+    for (auto* c : std::initializer_list<juce::Component*> { &padInfo, &slotList, &volumeBox, &panBox, &tuneBox, &roundRobinBox,
+                                                             &removeButton, &clearButton, &sliceButton, &reverseButton })
+        c->setVisible (! multi);
+
+    repaint();
+}
 
 void MainComponent::refreshPad()
 {
@@ -634,6 +742,7 @@ void MainComponent::addToPad (int index, const juce::Array<juce::File>& files)
         ++added;
     }
 
+    showMulti (false);
     selectPad (index);
 
     if (added > 0)
@@ -667,6 +776,7 @@ void MainComponent::slicesDivided (const std::vector<juce::File>& files, bool to
 
         text << "   " << static_cast<int> (next) << " ON EMPTY PADS";
         refreshAll();
+        showMulti (false);
     }
 
     browser.setFolder (session.card.getSampleFolder());
@@ -679,8 +789,10 @@ void MainComponent::instrumentMade (const std::vector<juce::File>& samples)
     const auto folder = samples.front().getParentDirectory();
     browser.setFolder (folder);
     browser.select (samples);
+    instrument.setSamples (samples);
+    showMulti (true);
     say ("INSTRUMENT " + folder.getRelativePathFrom (session.card.root) + "   " + juce::String (static_cast<int> (samples.size()))
-         + " SLICES FROM C3 UP", false);
+         + " SLICES FROM " + getNoteName (firstSliceNote) + " UP", false);
 }
 
 //==============================================================================
@@ -859,6 +971,7 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
 
     if (const int pad = static_cast<int> (key.getTextCharacter()) - '1'; juce::isPositiveAndBelow (pad, Kit::numPads))
     {
+        showMulti (false);
         selectPad (pad);
         playPad (pad);
         return true;
@@ -937,7 +1050,9 @@ void MainComponent::paint (juce::Graphics& g)
     g.setColour (Palette::accent);
     g.setFont (uiFont (20.0f));
     g.drawText ("KITWERK", 12, 4, 120, 30, juce::Justification::centredLeft);
-    drawAmigaBevel (g, slotList.getBounds().expanded (2), true);
+
+    if (slotList.isVisible())
+        drawAmigaBevel (g, slotList.getBounds().expanded (2), true);
 }
 
 void MainComponent::resized()
@@ -958,7 +1073,13 @@ void MainComponent::resized()
     browser.setBounds (r.removeFromLeft (juce::jlimit (240, 420, r.getWidth() * 3 / 10)));
     r.removeFromLeft (4);
 
-    auto pads = r.removeFromTop (juce::jlimit (160, 220, r.getHeight() * 3 / 10));
+    auto tabs = r.removeFromTop (26).withTrimmedBottom (2);
+    padsTab.setBounds (tabs.removeFromLeft (90));
+    multiTab.setBounds (tabs.removeFromLeft (90));
+
+    const int padsHeight = juce::jlimit (160, 220, r.getHeight() * 3 / 10), panelHeight = 138;
+    instrument.setBounds (r.withHeight (padsHeight + 4 + panelHeight));
+    auto pads = r.removeFromTop (padsHeight);
 
     for (int row = 0; row < 2; ++row)
         for (int column = 0; column < 4; ++column)
@@ -967,7 +1088,7 @@ void MainComponent::resized()
                                                           pads.getX() + (column + 1) * pads.getWidth() / 4,
                                                           pads.getY() + (row + 1) * pads.getHeight() / 2));
     r.removeFromTop (4);
-    auto panel = r.removeFromTop (138);
+    auto panel = r.removeFromTop (panelHeight);
     padInfo.setBounds (panel.removeFromTop (26));
     auto controls = panel.removeFromRight (190).withTrimmedLeft (4);
     volumeBox.setBounds (controls.removeFromTop (28));

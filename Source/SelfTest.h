@@ -125,6 +125,31 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
                     multiWrong += std::abs (s->buffer.getSample (0, n) - original->buffer.getSample (0, juce::jmin (multiTotal, 47999))) > 1.0e-5f ? 1 : 0;
 
     check (multiTotal == 48000 && multiWrong == 0, "its samples in key order are the original");
+
+    // The MULTI tab
+    InstrumentView* tab = nullptr;
+    PadButton* padButton = nullptr;
+
+    for (auto* c : main.getChildren())
+    {
+        if (auto* t = dynamic_cast<InstrumentView*> (c))    tab = t;
+        if (auto* b = dynamic_cast<PadButton*> (c))         padButton = b;
+    }
+
+    check (tab->isVisible() && ! padButton->isVisible() && tab->getSamples().size() == 12
+           && tab->getSamples().back() == multi.getSiblingFile ("hits-000-071-h3.wav"), "the MULTI tab shows it instead of the pads");
+    check (getNoteName (60) == "C3" && getNoteName (71) == "B3" && getNoteName (123) == "D#8", "notes are named as in the files");
+
+    for (auto* c : tab->getChildren())
+        if (auto* list = dynamic_cast<juce::ListBox*> (c))
+        {
+            const int plays = session.player.getPlayCount (Player::previewVoice);
+            list->selectRow (3);
+            check (session.player.getPlayCount (Player::previewVoice) == plays + 1, "choosing a note plays its sample");
+        }
+
+    main.keyPressed (juce::KeyPress ('1', 0, '1'));
+    check (! tab->isVisible() && padButton->isVisible(), "a pad key goes back to the pads");
     cutInto (12);
     check (instruments.getNumberOfChildFiles (juce::File::findDirectories) == 1, "the same slices again add nothing");
     cutInto (64);
@@ -521,6 +546,17 @@ inline int runSelfTest (const juce::File& folder, const juce::File& realKit)
             key (cmd | shift);
         check (v.getSample() == joined && v.getCuts() == joinedCuts, "redo all of it");
         check (! w.isDirty(), "slicing alone leaves the kit saved");
+
+        for (auto* c : s.getChildren())
+            if (auto* button = dynamic_cast<juce::TextButton*> (c); button != nullptr && button->getButtonText() == "REMOVE")
+            {
+                v.playSelected();
+                button->onClick();
+                check (v.getSample() == nullptr && v.getCuts().empty() && ! v.isPlaying() && ! button->isEnabled() && source.existsAsFile(),
+                       "REMOVE empties the slicer, the file stays");
+                w.undo();
+                check (v.getSample() == joined && v.getCuts() == joinedCuts && button->isEnabled(), "undo REMOVE");
+            }
 
         s.filesDropped ({ source.getFullPathName() }, 10, 5);
         w.undo();
